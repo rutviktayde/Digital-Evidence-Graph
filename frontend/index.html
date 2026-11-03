@@ -52,10 +52,6 @@
         <button class="btn-blue hero-cta-primary" onclick="openAuthModal('register')">Get Started (Register)</button>
         <button class="btn-minimal hero-cta-secondary" onclick="openAuthModal('login')">Sign In</button>
       </div>
-
-      <div style="font-size: 0.825rem; color: #64748b; background: #ffffff; display: inline-block; padding: 0.5rem 1.25rem; border-radius: 9999px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-        💡 Pre-seeded testing accounts: <code style="color: #2563eb; font-weight: 700;">admin</code> / <code style="color: #2563eb;">password123</code> or <code style="color: #2563eb; font-weight: 700;">asha</code> / <code style="color: #2563eb;">password123</code>
-      </div>
     </div>
 
     <!-- Feature Grid -->
@@ -408,89 +404,95 @@
   ======================================================== -->
 
   <!-- Modal: New Project -->
-  <div id="newProjectModal" class="modal-overlay">
+  <div id="newProjectModal" class="modal-overlay" onclick="if(event.target===this) closeModal('newProjectModal')">
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Create Research Project</div>
-        <button onclick="closeModal('newProjectModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
+        <button type="button" onclick="closeModal('newProjectModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
       </div>
-      <div class="form-field">
-        <label>Project Name</label>
-        <input type="text" id="newProjectName" class="form-ctrl" placeholder="e.g. Verity Investigation">
-      </div>
-      <div class="form-field">
-        <label>Description</label>
-        <textarea id="newProjectDesc" class="form-ctrl" rows="3" placeholder="Scope of investigation..."></textarea>
-      </div>
-      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
-        <button class="btn-minimal" onclick="closeModal('newProjectModal')">Cancel</button>
-        <button class="btn-blue" onclick="submitCreateProject()">Create</button>
-      </div>
+      <form onsubmit="event.preventDefault(); submitCreateProject();">
+        <div class="form-field">
+          <label>Project Name</label>
+          <input type="text" id="newProjectName" class="form-ctrl" placeholder="e.g. Verity Investigation" required>
+        </div>
+        <div class="form-field">
+          <label>Description</label>
+          <textarea id="newProjectDesc" class="form-ctrl" rows="3" placeholder="Scope of investigation..."></textarea>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
+          <button type="button" class="btn-minimal" onclick="closeModal('newProjectModal')">Cancel</button>
+          <button type="submit" class="btn-blue">Create</button>
+        </div>
+      </form>
     </div>
   </div>
 
   <!-- Modal: Research More! -->
-  <div id="researchMoreModal" class="modal-overlay">
+  <div id="researchMoreModal" class="modal-overlay" onclick="if(event.target===this) closeModal('researchMoreModal')">
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Research More! — Add Documents</div>
-        <button onclick="closeModal('researchMoreModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
+        <button type="button" onclick="closeModal('researchMoreModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
       </div>
       <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
         Upload supplementary documents (PDF, DOCX, TXT, Images). Extracted via local Ollama (<code>qwen3.5:4b</code>) and merged incrementally into the Evidence Graph.
       </p>
-      <div class="form-field">
-        <label>Select Files (PDF, DOCX, TXT, JPG, PNG)</label>
-        <input type="file" id="fileUploadInput" multiple class="form-ctrl" style="padding: 1rem; border: 2px dashed var(--border-color); cursor: pointer;">
-      </div>
-      <div class="form-field">
-        <label>Source Credibility Weight [0.0 - 1.0]</label>
-        <input type="number" id="uploadUserWeight" class="form-ctrl" min="0" max="1" step="0.05" value="0.85">
-      </div>
-      <div id="uploadStatusMsg" style="font-size: 0.8125rem; color: #2563eb; display: none; margin-top: 0.5rem;">
-        Processing documents through Ollama extraction engine...
-      </div>
-      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
-        <button class="btn-minimal" onclick="closeModal('researchMoreModal')">Cancel</button>
-        <button id="uploadSubmitBtn" class="btn-blue" onclick="submitResearchMoreUpload()">Upload & Ingest</button>
-      </div>
+      <form onsubmit="event.preventDefault(); submitResearchMoreUpload();">
+        <div class="form-field">
+          <label>Select Files (PDF, DOCX, TXT, JPG, PNG)</label>
+          <input type="file" id="fileUploadInput" multiple class="form-ctrl" style="padding: 1rem; border: 2px dashed var(--border-color); cursor: pointer;" required>
+        </div>
+        <div class="form-field">
+          <label>Source Credibility Weight [0.0 - 1.0]</label>
+          <input type="number" id="uploadUserWeight" class="form-ctrl" min="0" max="1" step="0.05" value="0.85">
+        </div>
+        <div id="uploadStatusMsg" style="font-size: 0.8125rem; color: #2563eb; display: none; margin-top: 0.5rem;">
+          Processing documents through Ollama extraction engine...
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
+          <button type="button" class="btn-minimal" onclick="closeModal('researchMoreModal')">Cancel</button>
+          <button type="submit" id="uploadSubmitBtn" class="btn-blue">Upload & Ingest</button>
+        </div>
+      </form>
     </div>
   </div>
 
   <!-- Modal: Authentication (Sign In / Register) -->
-  <div id="authModal" class="modal-overlay">
+  <div id="authModal" class="modal-overlay" onclick="if(event.target===this) closeModal('authModal')">
     <div class="modal-box">
       <div class="modal-header">
         <div id="authModalTitle" class="modal-title">Sign In</div>
-        <button onclick="closeModal('authModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
+        <button type="button" onclick="closeModal('authModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
       </div>
 
       <div style="display: flex; gap: 1rem; border-bottom: 1px solid var(--border-color); margin-bottom: 1.25rem;">
-        <button id="authTabLogin" class="tab-link active" onclick="setAuthMode('login')">Sign In</button>
-        <button id="authTabRegister" class="tab-link" onclick="setAuthMode('register')">Register</button>
+        <button type="button" id="authTabLogin" class="tab-link active" onclick="setAuthMode('login')">Sign In</button>
+        <button type="button" id="authTabRegister" class="tab-link" onclick="setAuthMode('register')">Register</button>
       </div>
 
-      <div class="form-field">
-        <label>Username</label>
-        <input type="text" id="authUsername" class="form-ctrl" placeholder="e.g. admin or asha">
-      </div>
+      <form onsubmit="event.preventDefault(); submitAuth();">
+        <div class="form-field">
+          <label>Username</label>
+          <input type="text" id="authUsername" class="form-ctrl" placeholder="e.g. your_name" autocomplete="username" required>
+        </div>
 
-      <div id="authEmailField" class="form-field" style="display: none;">
-        <label>Email Address</label>
-        <input type="email" id="authEmail" class="form-ctrl" placeholder="name@domain.com">
-      </div>
+        <div id="authEmailField" class="form-field" style="display: none;">
+          <label>Email Address</label>
+          <input type="email" id="authEmail" class="form-ctrl" placeholder="name@domain.com" autocomplete="email">
+        </div>
 
-      <div class="form-field">
-        <label>Password</label>
-        <input type="password" id="authPassword" class="form-ctrl" placeholder="••••••••">
-      </div>
+        <div class="form-field">
+          <label>Password</label>
+          <input type="password" id="authPassword" class="form-ctrl" placeholder="••••••••" autocomplete="current-password" required>
+        </div>
 
-      <div id="authErrorMsg" style="color: #dc2626; font-size: 0.8125rem; margin-bottom: 0.75rem; display: none;"></div>
+        <div id="authErrorMsg" style="color: #dc2626; font-size: 0.8125rem; margin-bottom: 0.75rem; display: none;"></div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
-        <button class="btn-minimal" onclick="closeModal('authModal')">Cancel</button>
-        <button id="authSubmitBtn" class="btn-blue" onclick="submitAuth()">Sign In</button>
-      </div>
+        <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
+          <button type="button" class="btn-minimal" onclick="closeModal('authModal')">Cancel</button>
+          <button type="submit" id="authSubmitBtn" class="btn-blue">Sign In</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -10,7 +10,13 @@ let dragStart = { x: 0, y: 0 };
 let currentUser = null;
 let currentAuthMode = "login";
 
-const API_BASE = window.location.origin;
+const API_BASE = (() => {
+  const loc = window.location;
+  if (loc.protocol.startsWith("http") && loc.port === "8080") {
+    return loc.origin;
+  }
+  return "http://localhost:8080";
+})();
 
 // Canvas Initialization
 const canvas = document.getElementById("graphCanvas");
@@ -19,8 +25,13 @@ const ctx = canvas.getContext("2d");
 function resizeCanvas() {
   if (!canvas || !canvas.parentElement) return;
   const rect = canvas.parentElement.getBoundingClientRect();
-  canvas.width = rect.width;
-  canvas.height = rect.height;
+  if (rect.width > 0 && rect.height > 0) {
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+  } else {
+    canvas.width = 900;
+    canvas.height = 600;
+  }
   renderGraph();
 }
 window.addEventListener("resize", resizeCanvas);
@@ -114,10 +125,20 @@ function handleBrandClick() {
 function openAuthModal(mode) {
   currentAuthMode = mode || "login";
   setAuthMode(currentAuthMode);
-  document.getElementById("authErrorMsg").style.display = "none";
-  document.getElementById("authUsername").value = "";
-  document.getElementById("authPassword").value = "";
-  document.getElementById("authModal").classList.add("open");
+  const errorEl = document.getElementById("authErrorMsg");
+  if (errorEl) {
+    errorEl.textContent = "";
+    errorEl.style.display = "none";
+  }
+  const uInput = document.getElementById("authUsername");
+  const pInput = document.getElementById("authPassword");
+  if (uInput) uInput.value = "";
+  if (pInput) pInput.value = "";
+  const modal = document.getElementById("authModal");
+  if (modal) {
+    modal.classList.add("open");
+    setTimeout(() => { if (uInput) uInput.focus(); }, 100);
+  }
 }
 
 function setAuthMode(mode) {
@@ -128,7 +149,8 @@ function setAuthMode(mode) {
   document.getElementById("authEmailField").style.display = isRegister ? "block" : "none";
   document.getElementById("authTabLogin").className = isRegister ? "tab-link" : "tab-link active";
   document.getElementById("authTabRegister").className = isRegister ? "tab-link active" : "tab-link";
-  document.getElementById("authErrorMsg").style.display = "none";
+  const errorEl = document.getElementById("authErrorMsg");
+  if (errorEl) errorEl.style.display = "none";
 }
 
 async function submitAuth() {
@@ -136,6 +158,7 @@ async function submitAuth() {
   const password = document.getElementById("authPassword").value;
   const email = document.getElementById("authEmail").value.trim();
   const errorEl = document.getElementById("authErrorMsg");
+  const submitBtn = document.getElementById("authSubmitBtn");
 
   if (!username || !password) {
     errorEl.textContent = "Please enter both username and password.";
@@ -145,6 +168,13 @@ async function submitAuth() {
 
   const endpoint = currentAuthMode === "register" ? "/api/auth/register" : "/api/auth/login";
   const payload = currentAuthMode === "register" ? { username, email, password } : { username, password };
+
+  const origBtnText = submitBtn ? submitBtn.textContent : "Submit";
+  if (submitBtn) {
+    submitBtn.textContent = "Authenticating...";
+    submitBtn.disabled = true;
+  }
+  errorEl.style.display = "none";
 
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, {
@@ -162,10 +192,16 @@ async function submitAuth() {
     currentUser = { id: data.userId, username: data.username, email: data.email, token: data.token };
     localStorage.setItem("deg_user", JSON.stringify(currentUser));
     closeModal("authModal");
-    showDashboardView();
+    await showDashboardView();
   } catch (err) {
-    errorEl.textContent = "Server error: " + err.message;
+    console.error("Auth error:", err);
+    errorEl.textContent = "Connection error: Could not reach backend at " + API_BASE + ". Please ensure Spring Boot is running.";
     errorEl.style.display = "block";
+  } finally {
+    if (submitBtn) {
+      submitBtn.textContent = origBtnText;
+      submitBtn.disabled = false;
+    }
   }
 }
 
@@ -1199,22 +1235,31 @@ function openResearchMoreModal() { document.getElementById("researchMoreModal").
 function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
 async function submitCreateProject() {
-  const name = document.getElementById("newProjectName").value;
-  const desc = document.getElementById("newProjectDesc").value;
-  if (!name.trim()) return alert("Project name is required.");
+  const nameInput = document.getElementById("newProjectName");
+  const descInput = document.getElementById("newProjectDesc");
+  const name = nameInput.value.trim();
+  const desc = descInput.value.trim();
+  if (!name) return alert("Project name is required.");
 
   try {
     const userId = currentUser ? currentUser.id : "user_default";
     const res = await fetch(`${API_BASE}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, description: desc, userId: userId })
+      body: JSON.stringify({ name, description: desc, userId: userId, graphVersion: 1 })
     });
-    if (!res.ok) throw new Error("Failed to create project on server.");
+    if (!res.ok) {
+      let errText = "Failed to create project on server.";
+      try {
+        const errJson = await res.json();
+        if (errJson.message) errText = errJson.message;
+      } catch (e) {}
+      throw new Error(errText);
+    }
     const created = await res.json();
     closeModal("newProjectModal");
-    document.getElementById("newProjectName").value = "";
-    document.getElementById("newProjectDesc").value = "";
+    nameInput.value = "";
+    descInput.value = "";
     activeProjectId = created.id;
     // Immediately open newly created project workspace
     await openProjectWorkspace(created.id);
@@ -1224,12 +1269,6 @@ async function submitCreateProject() {
 }
 
 function formatBytes(bytes) {
-  if (!bytes || bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-}
   if (!bytes || bytes === 0) return "0 B";
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB"];

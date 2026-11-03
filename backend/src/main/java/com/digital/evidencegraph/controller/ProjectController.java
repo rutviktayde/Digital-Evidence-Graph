@@ -4,6 +4,7 @@ import com.digital.evidencegraph.dbms.service.SqlMirrorService;
 import com.digital.evidencegraph.model.Project;
 import com.digital.evidencegraph.repository.Repositories.*;
 import com.digital.evidencegraph.service.AuthService;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -36,29 +37,57 @@ public class ProjectController {
     private final AuthService authService;
     private final UserRepository userRepo;
 
+    @Data
+    public static class CreateProjectRequest {
+        private String name;
+        private String description;
+        private String userId;
+        private List<String> tags;
+        private Integer graphVersion;
+    }
+
+    @Data
+    public static class UpdateProjectRequest {
+        private String name;
+        private String description;
+        private List<String> tags;
+        private String status;
+    }
+
     @PostMapping
-    public ResponseEntity<Project> createProject(@RequestBody Project project) {
-        if (project.getName() == null || project.getName().isBlank()) {
+    public ResponseEntity<Project> createProject(@RequestBody CreateProjectRequest req) {
+        if (req.getName() == null || req.getName().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        if (project.getUserId() == null || project.getUserId().isBlank()) {
-            project.setUserId("user_default");
+        String effectiveUserId = req.getUserId();
+        if (effectiveUserId == null || effectiveUserId.isBlank()) {
+            effectiveUserId = "user_default";
         } else {
             // If user passed a username instead of an ID, resolve to ID
-            userRepo.findByUsernameIgnoreCase(project.getUserId())
-                    .ifPresent(u -> project.setUserId(u.getId()));
+            Optional<com.digital.evidencegraph.model.User> uOpt = userRepo.findByUsernameIgnoreCase(effectiveUserId);
+            if (uOpt.isPresent()) {
+                effectiveUserId = uOpt.get().getId();
+            }
         }
-        project.setGraphVersion(1);
-        project.setDirty(false);
-        project.setStatus("ACTIVE");
-        project.setCreatedAt(Instant.now());
-        project.setUpdatedAt(Instant.now());
+
+        Project project = Project.builder()
+                .userId(effectiveUserId)
+                .name(req.getName().trim())
+                .description(req.getDescription())
+                .tags(req.getTags() != null ? req.getTags() : new java.util.ArrayList<>())
+                .status("ACTIVE")
+                .graphVersion(req.getGraphVersion() != null ? req.getGraphVersion() : 1)
+                .dirty(false)
+                .stats(new Project.ProjectStats())
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
 
         Project saved = projectRepo.save(project);
         sqlMirrorService.syncProject(saved);
 
         // Sync into User's hierarchical document
-        authService.syncUserProjectDataEntities(saved.getUserId(), saved.getId(), saved.getName(), saved.getDescription(), 1);
+        authService.syncUserProjectDataEntities(saved.getUserId(), saved.getId(), saved.getName(), saved.getDescription(), saved.getGraphVersion());
 
         log.info("Created new research project: id={}, name={}", saved.getId(), saved.getName());
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
@@ -91,7 +120,7 @@ public class ProjectController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<Project> updateProject(@PathVariable String id, @RequestBody Project update) {
+    public ResponseEntity<Project> updateProject(@PathVariable String id, @RequestBody UpdateProjectRequest update) {
         return projectRepo.findByIdAndDeletedAtIsNull(id)
                 .map(existing -> {
                     if (update.getName() != null) existing.setName(update.getName());

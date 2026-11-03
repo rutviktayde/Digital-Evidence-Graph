@@ -36,10 +36,10 @@ public class Project {
     private String status = "ACTIVE"; // ACTIVE | PROCESSING | ARCHIVED
 
     @Builder.Default
-    private int graphVersion = 1;
+    private Integer graphVersion = 1;
 
     @Builder.Default
-    private boolean dirty = false;
+    private Boolean dirty = false;
 
     @Builder.Default
     private ProjectStats stats = new ProjectStats();
