@@ -1,0 +1,88 @@
+package com.digital.evidencegraph.model;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.mapping.Document;
+
+import java.util.Map;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@Document(collection = "claims")
+@CompoundIndex(name = "project_subj_pred_idx", def = "{'projectId': 1, 'subjectId': 1, 'predicate': 1}")
+@CompoundIndex(name = "doc_claim_idx", def = "{'documentId': 1}")
+public class Claim {
+
+    @Id
+    private String id;
+
+    private String projectId;
+
+    private String documentId;
+
+    private String chunkId;
+
+    @Builder.Default
+    private Mention.TextSpan span = new Mention.TextSpan();
+
+    private String text;
+
+    private String subjectId; // Canonical entity ID
+
+    private String predicate;
+
+    private String objectId; // Canonical entity ID (if object is an entity)
+
+    private Map<String, Object> objectValue; // Literal value (if object is literal/date/amount)
+
+    @Builder.Default
+    private ClaimTime time = new ClaimTime();
+
+    @Builder.Default
+    private String polarity = "POSITIVE"; // POSITIVE | NEGATIVE
+
+    @Builder.Default
+    private double confidence = 0.85;
+
+    @Builder.Default
+    private ClaimMetrics metrics = new ClaimMetrics();
+
+    private String runId;
+
+    @Builder.Default
+    private String origin = "AI"; // AI | MANUAL
+
+    @Builder.Default
+    private boolean locked = false;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ClaimTime {
+        private String start;
+        private String end;
+        @Builder.Default
+        private String precision = "EXACT"; // YEAR | MONTH | DAY | EXACT
+        private String raw;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ClaimMetrics {
+        @Builder.Default
+        private int supportCount = 0;
+        @Builder.Default
+        private int contradictCount = 0;
+        @Builder.Default
+        private double aggregatedConfidence = 0.0;
+    }
+}

@@ -1,0 +1,88 @@
+package com.digital.evidencegraph.repository;
+
+import com.digital.evidencegraph.model.*;
+import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface Repositories {
+
+    @Repository
+    interface ProjectRepository extends MongoRepository<Project, String> {
+        List<Project> findByUserIdAndDeletedAtIsNull(String userId);
+        Optional<Project> findByIdAndDeletedAtIsNull(String id);
+    }
+
+    @Repository
+    interface DocumentRepository extends MongoRepository<DocumentMetadata, String> {
+        List<DocumentMetadata> findByProjectIdAndDeletedAtIsNull(String projectId);
+        Optional<DocumentMetadata> findByProjectIdAndSha256(String projectId, String sha256);
+        List<DocumentMetadata> findByProjectId(String projectId);
+    }
+
+    @Repository
+    interface ChunkRepository extends MongoRepository<Chunk, String> {
+        List<Chunk> findByDocumentIdOrderBySeqAsc(String documentId);
+        List<Chunk> findByProjectId(String projectId);
+        void deleteByDocumentId(String documentId);
+    }
+
+    @Repository
+    interface EntityRepository extends MongoRepository<Entity, String> {
+        List<Entity> findByProjectId(String projectId);
+        Optional<Entity> findByProjectIdAndCanonicalNameIgnoreCase(String projectId, String canonicalName);
+        List<Entity> findByProjectIdAndType(String projectId, String type);
+    }
+
+    @Repository
+    interface MentionRepository extends MongoRepository<Mention, String> {
+        List<Mention> findByDocumentId(String documentId);
+        List<Mention> findByEntityId(String entityId);
+        List<Mention> findByProjectId(String projectId);
+        void deleteByDocumentId(String documentId);
+    }
+
+    @Repository
+    interface ClaimRepository extends MongoRepository<Claim, String> {
+        List<Claim> findByProjectId(String projectId);
+        List<Claim> findByDocumentId(String documentId);
+        List<Claim> findByProjectIdAndSubjectIdAndPredicate(String projectId, String subjectId, String predicate);
+    }
+
+    @Repository
+    interface EvidenceRepository extends MongoRepository<Evidence, String> {
+        List<Evidence> findByClaimId(String claimId);
+        List<Evidence> findByDocumentId(String documentId);
+        List<Evidence> findByProjectId(String projectId);
+    }
+
+    @Repository
+    interface RelationshipRepository extends MongoRepository<Relationship, String> {
+        List<Relationship> findByProjectId(String projectId);
+        void deleteByProjectId(String projectId);
+    }
+
+    @Repository
+    interface ConflictRepository extends MongoRepository<Conflict, String> {
+        List<Conflict> findByProjectId(String projectId);
+        List<Conflict> findByProjectIdAndStatus(String projectId, String status);
+    }
+
+    @Repository
+    interface RunRepository extends MongoRepository<Run, String> {
+        List<Run> findByProjectIdOrderByStartedAtDesc(String projectId);
+    }
+
+    @Repository
+    interface ExtractionTraceRepository extends MongoRepository<ExtractionTrace, String> {
+        List<ExtractionTrace> findByRunId(String runId);
+    }
+
+    @Repository
+    interface AnalysisResultRepository extends MongoRepository<AnalysisResult, String> {
+        Optional<AnalysisResult> findByProjectIdAndKindAndGraphVersion(String projectId, String kind, int graphVersion);
+        List<AnalysisResult> findByProjectId(String projectId);
+    }
+}
