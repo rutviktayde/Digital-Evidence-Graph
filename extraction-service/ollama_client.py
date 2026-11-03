@@ -9,6 +9,7 @@ from span_verifier import verify_and_locate_span
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 DEFAULT_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
+OLLAMA_MODEL = DEFAULT_OLLAMA_MODEL
 
 SYSTEM_PROMPT = """You are a rigorous digital evidence extraction engine.
 Analyze the provided document text chunk and extract structured information strictly as JSON:

@@ -8,19 +8,154 @@
 </head>
 <body>
 
-  <!-- Top Navigation (Header) -->
-  <header class="top-nav">
+  <!-- ========================================================
+       GLOBAL HEADER (Visible on Landing Page & Dashboard)
+  ======================================================== -->
+  <header id="globalNav" class="top-nav">
+    <div class="brand-container" onclick="handleBrandClick()">
+      <div class="brand-title">DIGITAL EVIDENCE GRAPH</div>
+      <div class="brand-badge">Intelligence Engine</div>
+    </div>
+
+    <div class="nav-actions">
+      <!-- Unauthenticated items -->
+      <div id="unauthActions" style="display: flex; gap: 0.5rem; align-items: center;">
+        <button class="btn-minimal" onclick="openAuthModal('login')">Sign In</button>
+        <button class="btn-blue" onclick="openAuthModal('register')">Register</button>
+      </div>
+
+      <!-- Authenticated items -->
+      <div id="authActions" style="display: none; align-items: center; gap: 0.6rem;">
+        <span id="userBadge" style="font-size: 0.85rem; font-weight: 600; color: #334155; margin-right: 0.25rem;">
+          👤 <span id="usernameDisplay">Admin</span>
+        </span>
+        <button class="btn-minimal" onclick="showDashboardView()">My Projects</button>
+        <button class="btn-minimal" onclick="openNewProjectModal()">+ New Project</button>
+        <button class="btn-minimal" style="color: #64748b;" onclick="signOut()">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================
+       VIEW 1: LANDING PAGE (Unauthenticated New Users)
+  ======================================================== -->
+  <div id="landingView" class="app-view active">
+    <div class="landing-hero">
+      <div class="hero-eyebrow">AI-POWERED MULTI-DISCIPLINARY INTELLIGENCE</div>
+      <h1 class="hero-headline">Digital Evidence Graph & Forensic Analysis</h1>
+      <p class="hero-subtext">
+        Ingest multi-format files (PDF, DOCX, TXT, OCR Images), extract grounded evidence via local Ollama LLMs, 
+        detect cross-document contradictions with polymorphic rules, and verify hypotheses with Discrete Mathematics.
+      </p>
+
+      <div class="hero-cta-group">
+        <button class="btn-blue hero-cta-primary" onclick="openAuthModal('register')">Get Started (Register)</button>
+        <button class="btn-minimal hero-cta-secondary" onclick="openAuthModal('login')">Sign In</button>
+      </div>
+
+      <div style="font-size: 0.825rem; color: #64748b; background: #ffffff; display: inline-block; padding: 0.5rem 1.25rem; border-radius: 9999px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+        💡 Pre-seeded testing accounts: <code style="color: #2563eb; font-weight: 700;">admin</code> / <code style="color: #2563eb;">password123</code> or <code style="color: #2563eb; font-weight: 700;">asha</code> / <code style="color: #2563eb;">password123</code>
+      </div>
+    </div>
+
+    <!-- Feature Grid -->
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-icon">📄</div>
+        <div class="feature-title">Multi-Format Ingestion</div>
+        <div class="feature-desc">
+          Parses PDF, Word DOCX, TXT, and OCR Images. Files stored bit-for-bit in MongoDB GridFS with SHA-256 cryptographic provenance.
+        </div>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🧠</div>
+        <div class="feature-title">Local LLM Extraction</div>
+        <div class="feature-desc">
+          Powered by local Ollama (<code>qwen3.5:4b</code>). Extracts entities, claims, and relations with zero-hallucination verbatim text span validation.
+        </div>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🕸️</div>
+        <div class="feature-title">Cylindrical Evidence Graph</div>
+        <div class="feature-desc">
+          Interactive network representing documents as 3D cylindrical containers, amber claim badges, and circular entity nodes with directional relationship edges.
+        </div>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">⚖️</div>
+        <div class="feature-title">Polymorphic Contradictions</div>
+        <div class="feature-desc">
+          Object-oriented rule architecture detecting Temporal Contradictions, Polarity Inversions, and Functional Predicate collisions across independent sources.
+        </div>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">📐</div>
+        <div class="feature-title">Discrete Math Logic Lab</div>
+        <div class="feature-desc">
+          Computes Warshall's transitivity matrix W<sup>(n)</sup>, binary relation properties, partial-order Hasse diagrams, and propositional tautology truth tables.
+        </div>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🗄️</div>
+        <div class="feature-title">Hierarchical MongoDB & SQL</div>
+        <div class="feature-desc">
+          Native MongoDB Compass hierarchy: <code>User &rarr; Research Projects &rarr; Data Entities</code>, coupled with a 3NF relational SQL mirror and report engine.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       VIEW 2: RESEARCH PROJECTS DASHBOARD (Authenticated)
+  ======================================================== -->
+  <div id="dashboardView" class="app-view">
+    <div class="dashboard-container">
+      <div class="dashboard-header">
+        <div>
+          <div class="dashboard-title">Research Projects</div>
+          <div class="dashboard-desc">
+            Welcome back, <strong id="dashUsername" style="color: #2563eb;">User</strong>. Select a project to inspect its evidence graph or click "Research More!" to add documents.
+          </div>
+        </div>
+        <div>
+          <button class="btn-blue" onclick="openNewProjectModal()">+ Create New Project</button>
+        </div>
+      </div>
+
+      <!-- Projects Grid -->
+      <div id="projectsGrid" class="projects-grid">
+        <div style="color: var(--text-muted); font-size: 0.9rem; padding: 2rem 0;">Loading projects...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       VIEW 3: PROJECT WORKSPACE (Matching Reference UI Exactly)
+  ======================================================== -->
+  <div id="workspaceView" class="app-view">
+
+    <!-- Workspace Top Bar (Reference Image Row 1) -->
     <div class="top-nav-row1">
       <div>
         <div class="eyebrow">DIGITAL EVIDENCE GRAPH</div>
         <div class="project-title-container">
+          <button class="btn-breadcrumb" onclick="showDashboardView()" title="Back to Projects Dashboard">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+            Projects
+          </button>
           <h1 id="activeProjectTitle" class="project-title">Verity</h1>
           <select id="projectSelect" class="project-dropdown" onchange="onProjectChange()">
-            <option value="">Loading projects...</option>
+            <option value="">Switch project...</option>
           </select>
         </div>
       </div>
 
+      <!-- Warning Pill (Reference Image Right) -->
       <div class="warning-banner">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
@@ -29,7 +164,7 @@
       </div>
     </div>
 
-    <!-- Navigation Tabs (Matching Reference Image) -->
+    <!-- Navigation Tabs Bar (Reference Image Row 2) -->
     <div class="nav-tabs-bar">
       <div class="tabs-group">
         <button class="tab-link active" onclick="switchTab('graphTab')">Graph</button>
@@ -41,17 +176,10 @@
       </div>
 
       <div class="nav-actions">
-        <!-- Auth Profile Badge / Login Buttons -->
-        <div id="authContainer" style="display: flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem;">
-          <span id="userBadge" style="font-size: 0.85rem; font-weight: 600; color: #334155; display: none;">
-            👤 <span id="usernameDisplay">Admin</span>
-          </span>
-          <button id="signOutBtn" class="btn-minimal" style="display: none;" onclick="signOut()">Sign Out</button>
-          <button id="signInBtn" class="btn-minimal" onclick="openAuthModal('login')">Sign In</button>
-          <button id="signUpBtn" class="btn-minimal" onclick="openAuthModal('register')">Register</button>
-        </div>
-
-        <button class="btn-minimal" onclick="openNewProjectModal()">+ New Project</button>
+        <span id="workspaceUserBadge" style="font-size: 0.825rem; font-weight: 600; color: #475569; margin-right: 0.25rem;">
+          👤 <span id="workspaceUsername">Admin</span>
+        </span>
+        <button class="btn-minimal" onclick="showDashboardView()">All Projects</button>
         <button class="btn-blue" onclick="openResearchMoreModal()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
@@ -60,220 +188,224 @@
         </button>
       </div>
     </div>
-  </header>
 
-  <!-- Summary Stats Ribbon (Matching Reference Image: "10 documents · 62 graph nodes · 4 potential contradiction reports") -->
-  <div class="stats-ribbon">
-    <span id="statDocs">0 documents</span>
-    <span class="stats-dot">·</span>
-    <span id="statNodes">0 graph nodes</span>
-    <span class="stats-dot">·</span>
-    <span id="statConflicts">0 potential contradiction reports</span>
+    <!-- Summary Stats Ribbon (Reference Image: "10 documents · 62 graph nodes · 4 potential contradiction reports") -->
+    <div class="stats-ribbon">
+      <span id="statDocs">0 documents</span>
+      <span class="stats-dot">·</span>
+      <span id="statNodes">0 graph nodes</span>
+      <span class="stats-dot">·</span>
+      <span id="statConflicts">0 potential contradiction reports</span>
+    </div>
+
+    <!-- Main Workspace Content -->
+    <main class="main-content">
+
+      <!-- Tab 1: Graph (Network Explorer) -->
+      <section id="graphTab" class="tab-pane active">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">NETWORK EXPLORER</div>
+            <div class="section-title">Evidence graph</div>
+          </div>
+          <div class="section-subtitle">Click a node to inspect its evidence source.</div>
+        </div>
+
+        <div class="graph-container">
+          <canvas id="graphCanvas"></canvas>
+
+          <!-- Circular Pan Controls (Green Buttons in Bottom Left) -->
+          <div class="graph-controls-left">
+            <button class="ctrl-btn" title="Pan Up" onclick="panGraph(0, 50)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Pan Left" onclick="panGraph(50, 0)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Pan Down" onclick="panGraph(0, -50)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Pan Right" onclick="panGraph(-50, 0)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+
+          <!-- Circular Zoom & Reset Controls (Green Buttons in Bottom Right) -->
+          <div class="graph-controls-right">
+            <button class="ctrl-btn" title="Zoom In" onclick="zoomGraph(1.2)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Zoom Out" onclick="zoomGraph(0.8)">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Fit to Viewport" onclick="resetGraphView()">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+          </div>
+
+          <!-- Node Inspector Slide Card -->
+          <div id="inspectorPanel" class="inspector-card">
+            <div class="inspector-header">
+              <span id="inspectorKindBadge" class="badge badge-doc">DOCUMENT</span>
+              <button onclick="closeInspector()" style="background: none; border: none; color: var(--text-muted); font-size: 1.25rem; cursor: pointer;">&times;</button>
+            </div>
+            <div id="inspectorTitle" class="inspector-title">Node Title</div>
+            <div id="inspectorMetrics"></div>
+            <div id="inspectorActions" style="margin-top: 1rem;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Conflicts -->
+      <section id="conflictsTab" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">CONTRADICTION ANALYSIS</div>
+            <div class="section-title">Potential Contradiction Reports</div>
+          </div>
+          <div class="section-subtitle">Flagged by polymorphic conflict rules (Functional Predicate, Temporal, Polarity).</div>
+        </div>
+        <div class="card-panel">
+          <div id="conflictsListContainer">
+            <div style="color: var(--text-muted); font-size: 0.85rem;">Loading conflicts...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Timeline -->
+      <section id="timelineTab" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">CHRONOLOGICAL ENGINE</div>
+            <div class="section-title">Timeline Index (AVL Tree)</div>
+          </div>
+          <div class="section-subtitle">Ordered sequence of temporal claims and dated events.</div>
+        </div>
+        <div class="card-panel">
+          <div id="timelineContainer">
+            <div style="color: var(--text-muted); font-size: 0.85rem;">Loading chronological timeline...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Provenance -->
+      <section id="provenanceTab" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">SOURCE TRACEABILITY</div>
+            <div class="section-title">Document Provenance & GridFS Storage</div>
+          </div>
+          <div class="section-subtitle">Verbatim text chunks, SHA-256 hashes, and download links.</div>
+        </div>
+        <div class="card-panel">
+          <table class="clean-table" id="provenanceTable">
+            <thead>
+              <tr>
+                <th>Document</th>
+                <th>Format</th>
+                <th>Size</th>
+                <th>Status</th>
+                <th>SHA-256 Checksum</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="provenanceTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab 5: DM Lab (Discrete Mathematics) -->
+      <section id="dmLabTab" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">DISCRETE MATHEMATICS</div>
+            <div class="section-title">Logic Lab</div>
+          </div>
+          <button class="btn-minimal" onclick="loadLogicLabData()">Refresh Computations</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;">
+          <!-- Warshall's Transitivity Matrix -->
+          <div class="card-panel" style="grid-column: span 2;">
+            <div class="panel-title">Transitivity Closure Matrix (Warshall's Algorithm)</div>
+            <div class="panel-desc">Computes W<sup>(n)</sup> over cross-document references to uncover indirect associations.</div>
+            <div id="transitivityMatrixContainer" style="overflow-x: auto;"></div>
+            <div id="inferredRelationsList" style="margin-top: 0.75rem; font-size: 0.85rem;"></div>
+          </div>
+
+          <!-- Binary Relation Properties -->
+          <div class="card-panel">
+            <div class="panel-title">Binary Relation Properties</div>
+            <div class="panel-desc">Reflexivity, Symmetry, Antisymmetry, Transitivity, and Equivalence Classes.</div>
+            <div id="relationPropertiesContainer"></div>
+          </div>
+
+          <!-- Hasse Diagram -->
+          <div class="card-panel">
+            <div class="panel-title">Hasse Diagram (Transitive Reduction)</div>
+            <div class="panel-desc">Covering relations for partial orders (posets).</div>
+            <div id="hasseDiagramContainer"></div>
+          </div>
+
+          <!-- Propositional Logic / Tautologies -->
+          <div class="card-panel">
+            <div class="panel-title">Propositional Logic & Tautology Solver</div>
+            <div style="display: flex; gap: 0.5rem; margin-bottom: 0.75rem;">
+              <input type="text" id="tautologyInput" class="form-ctrl" value="((P -> Q) & (Q -> R)) -> (P -> R)">
+              <button class="btn-blue" onclick="testTautology()">Verify</button>
+            </div>
+            <div id="tautologyClassification" style="font-weight: 700; margin-bottom: 0.5rem;"></div>
+            <div id="truthTableContainer" style="max-height: 200px; overflow-y: auto;"></div>
+          </div>
+
+          <!-- Combinatorics -->
+          <div class="card-panel">
+            <div class="panel-title">Combinatorics Calculator (nCr / nPr)</div>
+            <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem;">
+              <label style="font-size: 0.8125rem; color: var(--text-muted);">Subset Size r:</label>
+              <input type="number" id="combR" class="form-ctrl" style="width: 70px;" value="2" min="1" max="10">
+              <button class="btn-blue" onclick="computeCombinatorics()">Compute</button>
+            </div>
+            <div id="combinatoricsOutput"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 6: DBMS & SQL -->
+      <section id="dbmsTab" class="tab-pane">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">DATABASE SYSTEMS</div>
+            <div class="section-title">3NF Relational Mirror & SQL Reports</div>
+          </div>
+          <div style="display: flex; gap: 0.5rem;">
+            <button class="btn-minimal" onclick="loadDbmsReports()">Run SQL Queries</button>
+            <button class="btn-blue" onclick="downloadSqlDump()">Download SQL Dump (.sql)</button>
+          </div>
+        </div>
+
+        <div class="card-panel">
+          <div class="panel-title">Entity Degree Distribution Report (SQL GROUP BY)</div>
+          <div id="dbmsEntityReportContainer" style="overflow-x: auto;"></div>
+        </div>
+
+        <div class="card-panel">
+          <div class="panel-title">Document Citation & Claim Metrics (SQL Relational JOIN)</div>
+          <div id="dbmsDocReportContainer" style="overflow-x: auto;"></div>
+        </div>
+
+        <div class="card-panel">
+          <div class="panel-title">3NF ANSI SQL Schema DDL</div>
+          <pre id="dbmsSchemaCode" style="background: #f8fafc; border: 1px solid var(--border-color); padding: 1rem; border-radius: 6px; font-family: monospace; font-size: 0.75rem; color: #0369a1; max-height: 220px; overflow-y: auto;"></pre>
+        </div>
+      </section>
+
+    </main>
   </div>
 
-  <!-- Main Content Viewport -->
-  <main class="main-content">
-
-    <!-- Tab 1: Graph (Network Explorer) -->
-    <section id="graphTab" class="tab-pane active">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">NETWORK EXPLORER</div>
-          <div class="section-title">Evidence graph</div>
-        </div>
-        <div class="section-subtitle">Click a node to inspect its evidence source.</div>
-      </div>
-
-      <div class="graph-container">
-        <canvas id="graphCanvas"></canvas>
-
-        <!-- Circular Pan Controls (Green Buttons in Bottom Left) -->
-        <div class="graph-controls-left">
-          <button class="ctrl-btn" title="Pan Up" onclick="panGraph(0, 50)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
-          </button>
-          <button class="ctrl-btn" title="Pan Left" onclick="panGraph(50, 0)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <button class="ctrl-btn" title="Pan Down" onclick="panGraph(0, -50)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <button class="ctrl-btn" title="Pan Right" onclick="panGraph(-50, 0)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-
-        <!-- Circular Zoom & Reset Controls (Green Buttons in Bottom Right) -->
-        <div class="graph-controls-right">
-          <button class="ctrl-btn" title="Zoom In" onclick="zoomGraph(1.2)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <button class="ctrl-btn" title="Zoom Out" onclick="zoomGraph(0.8)">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <button class="ctrl-btn" title="Fit to Viewport" onclick="resetGraphView()">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-          </button>
-        </div>
-
-        <!-- Node Inspector Slide Card -->
-        <div id="inspectorPanel" class="inspector-card">
-          <div class="inspector-header">
-            <span id="inspectorKindBadge" class="badge badge-doc">DOCUMENT</span>
-            <button onclick="closeInspector()" style="background: none; border: none; color: var(--text-muted); font-size: 1.25rem; cursor: pointer;">&times;</button>
-          </div>
-          <div id="inspectorTitle" class="inspector-title">Node Title</div>
-          <div id="inspectorMetrics"></div>
-          <div id="inspectorActions" style="margin-top: 1rem;"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Tab 2: Conflicts -->
-    <section id="conflictsTab" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">CONTRADICTION ANALYSIS</div>
-          <div class="section-title">Potential Contradiction Reports</div>
-        </div>
-        <div class="section-subtitle">Flagged by polymorphic conflict rules (Functional Predicate, Temporal, Polarity).</div>
-      </div>
-      <div class="card-panel">
-        <div id="conflictsListContainer">
-          <div style="color: var(--text-muted); font-size: 0.85rem;">Loading conflicts...</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Tab 3: Timeline -->
-    <section id="timelineTab" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">CHRONOLOGICAL ENGINE</div>
-          <div class="section-title">Timeline Index (AVL Tree)</div>
-        </div>
-        <div class="section-subtitle">Ordered sequence of temporal claims and dated events.</div>
-      </div>
-      <div class="card-panel">
-        <div id="timelineContainer">
-          <div style="color: var(--text-muted); font-size: 0.85rem;">Loading chronological timeline...</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Tab 4: Provenance -->
-    <section id="provenanceTab" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">SOURCE TRACEABILITY</div>
-          <div class="section-title">Document Provenance & GridFS Storage</div>
-        </div>
-        <div class="section-subtitle">Verbatim text chunks, SHA-256 hashes, and download links.</div>
-      </div>
-      <div class="card-panel">
-        <table class="clean-table" id="provenanceTable">
-          <thead>
-            <tr>
-              <th>Document</th>
-              <th>Format</th>
-              <th>Size</th>
-              <th>Status</th>
-              <th>SHA-256 Checksum</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody id="provenanceTableBody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- Tab 5: DM Lab (Discrete Mathematics) -->
-    <section id="dmLabTab" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">DISCRETE MATHEMATICS</div>
-          <div class="section-title">Logic Lab</div>
-        </div>
-        <button class="btn-minimal" onclick="loadLogicLabData()">Refresh Computations</button>
-      </div>
-
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;">
-        <!-- Warshall's Transitivity Matrix -->
-        <div class="card-panel" style="grid-column: span 2;">
-          <div class="panel-title">Transitivity Closure Matrix (Warshall's Algorithm)</div>
-          <div class="panel-desc">Computes W<sup>(n)</sup> over cross-document references to uncover indirect associations.</div>
-          <div id="transitivityMatrixContainer" style="overflow-x: auto;"></div>
-          <div id="inferredRelationsList" style="margin-top: 0.75rem; font-size: 0.85rem;"></div>
-        </div>
-
-        <!-- Binary Relation Properties -->
-        <div class="card-panel">
-          <div class="panel-title">Binary Relation Properties</div>
-          <div class="panel-desc">Reflexivity, Symmetry, Antisymmetry, Transitivity, and Equivalence Classes.</div>
-          <div id="relationPropertiesContainer"></div>
-        </div>
-
-        <!-- Hasse Diagram -->
-        <div class="card-panel">
-          <div class="panel-title">Hasse Diagram (Transitive Reduction)</div>
-          <div class="panel-desc">Covering relations for partial orders (posets).</div>
-          <div id="hasseDiagramContainer"></div>
-        </div>
-
-        <!-- Propositional Logic / Tautologies -->
-        <div class="card-panel">
-          <div class="panel-title">Propositional Logic & Tautology Solver</div>
-          <div style="display: flex; gap: 0.5rem; margin-bottom: 0.75rem;">
-            <input type="text" id="tautologyInput" class="form-ctrl" value="((P -> Q) & (Q -> R)) -> (P -> R)">
-            <button class="btn-blue" onclick="testTautology()">Verify</button>
-          </div>
-          <div id="tautologyClassification" style="font-weight: 700; margin-bottom: 0.5rem;"></div>
-          <div id="truthTableContainer" style="max-height: 200px; overflow-y: auto;"></div>
-        </div>
-
-        <!-- Combinatorics -->
-        <div class="card-panel">
-          <div class="panel-title">Combinatorics Calculator (nCr / nPr)</div>
-          <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem;">
-            <label style="font-size: 0.8125rem; color: var(--text-muted);">Subset Size r:</label>
-            <input type="number" id="combR" class="form-ctrl" style="width: 70px;" value="2" min="1" max="10">
-            <button class="btn-blue" onclick="computeCombinatorics()">Compute</button>
-          </div>
-          <div id="combinatoricsOutput"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Tab 6: DBMS & SQL -->
-    <section id="dbmsTab" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <div class="section-eyebrow">DATABASE SYSTEMS</div>
-          <div class="section-title">3NF Relational Mirror & SQL Reports</div>
-        </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn-minimal" onclick="loadDbmsReports()">Run SQL Queries</button>
-          <button class="btn-blue" onclick="downloadSqlDump()">Download SQL Dump (.sql)</button>
-        </div>
-      </div>
-
-      <div class="card-panel">
-        <div class="panel-title">Entity Degree Distribution Report (SQL GROUP BY)</div>
-        <div id="dbmsEntityReportContainer" style="overflow-x: auto;"></div>
-      </div>
-
-      <div class="card-panel">
-        <div class="panel-title">Document Citation & Claim Metrics (SQL Relational JOIN)</div>
-        <div id="dbmsDocReportContainer" style="overflow-x: auto;"></div>
-      </div>
-
-      <div class="card-panel">
-        <div class="panel-title">3NF ANSI SQL Schema DDL</div>
-        <pre id="dbmsSchemaCode" style="background: #f8fafc; border: 1px solid var(--border-color); padding: 1rem; border-radius: 6px; font-family: monospace; font-size: 0.75rem; color: #0369a1; max-height: 220px; overflow-y: auto;"></pre>
-      </div>
-    </section>
-
-  </main>
+  <!-- ========================================================
+       MODALS
+  ======================================================== -->
 
   <!-- Modal: New Project -->
   <div id="newProjectModal" class="modal-overlay">
@@ -288,7 +420,7 @@
       </div>
       <div class="form-field">
         <label>Description</label>
-        <textarea id="newProjectDesc" class="form-ctrl" rows="3" placeholder="Scope of inquiry..."></textarea>
+        <textarea id="newProjectDesc" class="form-ctrl" rows="3" placeholder="Scope of investigation..."></textarea>
       </div>
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
         <button class="btn-minimal" onclick="closeModal('newProjectModal')">Cancel</button>
@@ -305,15 +437,18 @@
         <button onclick="closeModal('researchMoreModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
       </div>
       <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
-        Upload supplementary documents (PDF, DOCX, TXT, Images). The system will extract chunks, merge entities via Union-Find, and update the graph incrementally without overwriting manual data.
+        Upload supplementary documents (PDF, DOCX, TXT, Images). Extracted via local Ollama (<code>qwen3.5:4b</code>) and merged incrementally into the Evidence Graph.
       </p>
       <div class="form-field">
-        <label>Select Files</label>
+        <label>Select Files (PDF, DOCX, TXT, JPG, PNG)</label>
         <input type="file" id="fileUploadInput" multiple class="form-ctrl" style="padding: 1rem; border: 2px dashed var(--border-color); cursor: pointer;">
       </div>
       <div class="form-field">
         <label>Source Credibility Weight [0.0 - 1.0]</label>
         <input type="number" id="uploadUserWeight" class="form-ctrl" min="0" max="1" step="0.05" value="0.85">
+      </div>
+      <div id="uploadStatusMsg" style="font-size: 0.8125rem; color: #2563eb; display: none; margin-top: 0.5rem;">
+        Processing documents through Ollama extraction engine...
       </div>
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
         <button class="btn-minimal" onclick="closeModal('researchMoreModal')">Cancel</button>
@@ -337,7 +472,7 @@
 
       <div class="form-field">
         <label>Username</label>
-        <input type="text" id="authUsername" class="form-ctrl" placeholder="e.g. asha or admin">
+        <input type="text" id="authUsername" class="form-ctrl" placeholder="e.g. admin or asha">
       </div>
 
       <div id="authEmailField" class="form-field" style="display: none;">

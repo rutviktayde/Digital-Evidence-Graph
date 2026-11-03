@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @RestController
@@ -33,6 +34,7 @@ public class ProjectController {
     private final AnalysisResultRepository analysisRepo;
     private final SqlMirrorService sqlMirrorService;
     private final AuthService authService;
+    private final UserRepository userRepo;
 
     @PostMapping
     public ResponseEntity<Project> createProject(@RequestBody Project project) {
@@ -41,6 +43,10 @@ public class ProjectController {
         }
         if (project.getUserId() == null || project.getUserId().isBlank()) {
             project.setUserId("user_default");
+        } else {
+            // If user passed a username instead of an ID, resolve to ID
+            userRepo.findByUsernameIgnoreCase(project.getUserId())
+                    .ifPresent(u -> project.setUserId(u.getId()));
         }
         project.setGraphVersion(1);
         project.setDirty(false);
@@ -59,8 +65,22 @@ public class ProjectController {
     }
 
     @GetMapping
-    public ResponseEntity<List<Project>> listProjects(@RequestParam(defaultValue = "user_default") String userId) {
-        return ResponseEntity.ok(projectRepo.findByUserIdAndDeletedAtIsNull(userId));
+    public ResponseEntity<List<Project>> listProjects(@RequestParam(required = false) String userId) {
+        if (userId == null || userId.isBlank() || "all".equalsIgnoreCase(userId)) {
+            return ResponseEntity.ok(projectRepo.findAll().stream()
+                    .filter(p -> p.getDeletedAt() == null)
+                    .toList());
+        }
+
+        List<Project> list = projectRepo.findByUserIdAndDeletedAtIsNull(userId);
+        if (list.isEmpty()) {
+            // Also check if userId matches a username
+            Optional<com.digital.evidencegraph.model.User> userOpt = userRepo.findByUsernameIgnoreCase(userId);
+            if (userOpt.isPresent()) {
+                list = projectRepo.findByUserIdAndDeletedAtIsNull(userOpt.get().getId());
+            }
+        }
+        return ResponseEntity.ok(list);
     }
 
     @GetMapping("/{id}")

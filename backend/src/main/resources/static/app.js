@@ -27,15 +27,13 @@ window.addEventListener("resize", resizeCanvas);
 
 // --- Initialization ---
 document.addEventListener("DOMContentLoaded", () => {
-  resizeCanvas();
   setupCanvasEvents();
   initAuth();
-  fetchProjects();
   loadDbmsSchema();
   testTautology();
 });
 
-// --- Authentication System ---
+// --- Authentication & View State System ---
 function initAuth() {
   const saved = localStorage.getItem("deg_user");
   if (saved) {
@@ -44,33 +42,72 @@ function initAuth() {
     } catch (e) {
       currentUser = null;
     }
+  } else {
+    currentUser = null;
   }
-  if (!currentUser) {
-    // Default to admin account if not yet signed in
-    currentUser = { id: "user_default", username: "admin", email: "admin@evidencegraph.local" };
-    localStorage.setItem("deg_user", JSON.stringify(currentUser));
+
+  if (currentUser) {
+    showDashboardView();
+  } else {
+    showLandingView();
   }
-  updateAuthUI();
 }
 
-function updateAuthUI() {
-  const badge = document.getElementById("userBadge");
-  const nameDisp = document.getElementById("usernameDisplay");
-  const signOutBtn = document.getElementById("signOutBtn");
-  const signInBtn = document.getElementById("signInBtn");
-  const signUpBtn = document.getElementById("signUpBtn");
+function showLandingView() {
+  document.getElementById("landingView").classList.add("active");
+  document.getElementById("dashboardView").classList.remove("active");
+  document.getElementById("workspaceView").classList.remove("active");
+  document.getElementById("globalNav").style.display = "flex";
 
-  if (currentUser && currentUser.username) {
-    nameDisp.textContent = currentUser.username;
-    badge.style.display = "inline-flex";
-    signOutBtn.style.display = "inline-block";
-    signInBtn.style.display = "none";
-    signUpBtn.style.display = "none";
+  document.getElementById("unauthActions").style.display = "flex";
+  document.getElementById("authActions").style.display = "none";
+}
+
+async function showDashboardView() {
+  if (!currentUser) {
+    openAuthModal("login");
+    return;
+  }
+
+  document.getElementById("landingView").classList.remove("active");
+  document.getElementById("dashboardView").classList.add("active");
+  document.getElementById("workspaceView").classList.remove("active");
+  document.getElementById("globalNav").style.display = "flex";
+
+  document.getElementById("unauthActions").style.display = "none";
+  document.getElementById("authActions").style.display = "flex";
+
+  const username = currentUser.username || "User";
+  document.getElementById("usernameDisplay").textContent = username;
+  document.getElementById("dashUsername").textContent = username;
+
+  await fetchProjectsForDashboard();
+}
+
+async function openProjectWorkspace(projectId) {
+  if (!projectId) return;
+  activeProjectId = projectId;
+
+  document.getElementById("landingView").classList.remove("active");
+  document.getElementById("dashboardView").classList.remove("active");
+  document.getElementById("workspaceView").classList.add("active");
+  document.getElementById("globalNav").style.display = "none";
+
+  const userSpan = document.getElementById("workspaceUsername");
+  if (userSpan && currentUser) {
+    userSpan.textContent = currentUser.username || "User";
+  }
+
+  resizeCanvas();
+  await loadProjectDetails(projectId);
+  switchTab("graphTab");
+}
+
+function handleBrandClick() {
+  if (currentUser) {
+    showDashboardView();
   } else {
-    badge.style.display = "none";
-    signOutBtn.style.display = "none";
-    signInBtn.style.display = "inline-block";
-    signUpBtn.style.display = "inline-block";
+    showLandingView();
   }
 }
 
@@ -124,9 +161,8 @@ async function submitAuth() {
 
     currentUser = { id: data.userId, username: data.username, email: data.email, token: data.token };
     localStorage.setItem("deg_user", JSON.stringify(currentUser));
-    updateAuthUI();
     closeModal("authModal");
-    fetchProjects();
+    showDashboardView();
   } catch (err) {
     errorEl.textContent = "Server error: " + err.message;
     errorEl.style.display = "block";
@@ -136,8 +172,106 @@ async function submitAuth() {
 function signOut() {
   localStorage.removeItem("deg_user");
   currentUser = null;
-  updateAuthUI();
-  openAuthModal("login");
+  showLandingView();
+}
+
+// --- Dashboard Projects Grid ---
+async function fetchProjectsForDashboard() {
+  const grid = document.getElementById("projectsGrid");
+  grid.innerHTML = '<div style="color: var(--text-muted); font-size: 0.9rem; padding: 2rem 0;">Loading projects...</div>';
+
+  try {
+    const userId = currentUser ? currentUser.id : "user_default";
+    const res = await fetch(`${API_BASE}/api/projects?userId=${userId}`);
+    let projects = await res.json();
+
+    if (!Array.isArray(projects) || projects.length === 0) {
+      grid.innerHTML = `
+        <div class="empty-dashboard-card" style="grid-column: 1 / -1;">
+          <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">📂</div>
+          <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.5rem;">No Research Projects Yet</h3>
+          <p style="font-size: 0.875rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.5rem;">
+            Create your first research project to ingest documents, extract claims with local Ollama, and visualize the evidence graph.
+          </p>
+          <button class="btn-blue" onclick="openNewProjectModal()">+ Create First Project</button>
+        </div>
+      `;
+      updateProjectDropdown([]);
+      return;
+    }
+
+    updateProjectDropdown(projects);
+    grid.innerHTML = "";
+
+    projects.forEach(p => {
+      const docs = p.stats?.documents || 0;
+      const entities = p.stats?.entities || 0;
+      const claims = p.stats?.claims || 0;
+      const conflicts = p.stats?.conflicts || 0;
+
+      const card = document.createElement("div");
+      card.className = "project-card";
+      card.innerHTML = `
+        <div class="project-card-header">
+          <div class="project-card-name">${escapeHtml(p.name)}</div>
+          <span class="chip" style="background: #eff6ff; color: #2563eb; font-weight: 700;">v${p.graphVersion || 1}</span>
+        </div>
+        <div class="project-card-desc">${escapeHtml(p.description || "Forensic evidence project")}</div>
+        <div class="project-chips">
+          <span class="chip">📄 ${docs} docs</span>
+          <span class="chip">🔵 ${entities} entities</span>
+          <span class="chip">🔗 ${claims} claims</span>
+          ${conflicts > 0 ? `<span class="chip chip-conflict">⚠️ ${conflicts} contradictions</span>` : `<span class="chip" style="color: #10b981;">✓ 0 conflicts</span>`}
+        </div>
+        <div class="project-card-actions">
+          <button class="btn-blue" style="flex: 1;" onclick="openProjectWorkspace('${p.id}')">Open Evidence Graph &rarr;</button>
+          <button class="btn-minimal" onclick="openResearchMoreForProject('${p.id}')">Research More!</button>
+          <button class="btn-minimal" style="color: #dc2626;" onclick="deleteProject('${p.id}')" title="Delete Project">&times;</button>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
+  } catch (err) {
+    grid.innerHTML = `<div style="color: #dc2626; font-size: 0.875rem;">Failed to load projects: ${err.message}</div>`;
+  }
+}
+
+function updateProjectDropdown(projects) {
+  const select = document.getElementById("projectSelect");
+  if (!select) return;
+  select.innerHTML = "";
+  projects.forEach(p => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = p.name;
+    if (p.id === activeProjectId) opt.selected = true;
+    select.appendChild(opt);
+  });
+}
+
+function openResearchMoreForProject(projectId) {
+  activeProjectId = projectId;
+  openResearchMoreModal();
+}
+
+async function deleteProject(projectId) {
+  if (!confirm("Are you sure you want to delete this research project?")) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/projects/${projectId}`, { method: "DELETE" });
+    if (res.ok) {
+      if (activeProjectId === projectId) activeProjectId = null;
+      await fetchProjectsForDashboard();
+    } else {
+      alert("Failed to delete project.");
+    }
+  } catch (e) {
+    alert("Error: " + e.message);
+  }
+}
+
+function escapeHtml(text) {
+  if (!text) return "";
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 // --- Tab Navigation ---
@@ -148,7 +282,7 @@ function switchTab(tabId) {
   const pane = document.getElementById(tabId);
   if (pane) pane.classList.add("active");
 
-  const tabLinks = Array.from(document.querySelectorAll(".tab-link"));
+  const tabLinks = Array.from(document.querySelectorAll(".tabs-group .tab-link"));
   const tabNames = ["graphTab", "conflictsTab", "timelineTab", "provenanceTab", "dmLabTab", "dbmsTab"];
   const idx = tabNames.indexOf(tabId);
   if (idx !== -1 && tabLinks[idx]) {
@@ -170,55 +304,6 @@ function switchTab(tabId) {
   }
 }
 
-// --- Project Management ---
-async function fetchProjects() {
-  try {
-    const userId = currentUser ? currentUser.id : "user_default";
-    const res = await fetch(`${API_BASE}/api/projects?userId=${userId}`);
-    let projects = await res.json();
-    const select = document.getElementById("projectSelect");
-    select.innerHTML = "";
-
-    if (projects.length === 0) {
-      // If user has no projects, fetch all or create empty project
-      const allRes = await fetch(`${API_BASE}/api/projects`);
-      projects = await allRes.json();
-    }
-
-    if (projects.length === 0) {
-      document.getElementById("activeProjectTitle").textContent = "No Projects";
-      document.getElementById("statDocs").textContent = "0 documents";
-      document.getElementById("statNodes").textContent = "0 graph nodes";
-      document.getElementById("statConflicts").textContent = "0 potential contradiction reports";
-      graphData = { nodes: [], edges: [] };
-      renderGraph();
-      return;
-    }
-
-    projects.forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.name;
-      select.appendChild(opt);
-    });
-
-    if (!activeProjectId || !projects.some(p => p.id === activeProjectId)) {
-      activeProjectId = projects[0].id;
-    }
-    select.value = activeProjectId;
-    
-    // Update Title in UI
-    const activeProj = projects.find(p => p.id === activeProjectId);
-    if (activeProj) {
-      document.getElementById("activeProjectTitle").textContent = activeProj.name || "Verity";
-    }
-
-    loadProjectDetails(activeProjectId);
-  } catch (err) {
-    console.error("Failed to fetch projects:", err);
-  }
-}
-
 function onProjectChange() {
   activeProjectId = document.getElementById("projectSelect").value;
   const select = document.getElementById("projectSelect");
@@ -233,6 +318,7 @@ async function loadProjectDetails(projectId) {
     // 1. Fetch Project Metadata & Stats
     const pRes = await fetch(`${API_BASE}/api/projects/${projectId}`);
     const proj = await pRes.json();
+    document.getElementById("activeProjectTitle").textContent = proj.name || "Verity";
     if (proj.stats) {
       document.getElementById("statDocs").textContent = `${proj.stats.documents || 0} documents`;
       const totalNodes = (proj.stats.documents || 0) + (proj.stats.entities || 0) + (proj.stats.claims || 0);
@@ -1048,15 +1134,25 @@ function downloadSqlDump() {
 async function submitResearchMoreUpload() {
   const fileInput = document.getElementById("fileUploadInput");
   const userWeight = document.getElementById("uploadUserWeight").value || 0.85;
+  const statusMsg = document.getElementById("uploadStatusMsg");
 
   if (!fileInput.files || fileInput.files.length === 0) {
     alert("Please select at least one document to upload.");
     return;
   }
 
+  if (!activeProjectId) {
+    alert("Please select or open a research project first.");
+    return;
+  }
+
   const submitBtn = document.getElementById("uploadSubmitBtn");
   submitBtn.textContent = "Uploading & Ingesting...";
   submitBtn.disabled = true;
+  if (statusMsg) {
+    statusMsg.style.display = "block";
+    statusMsg.textContent = "Storing files in MongoDB GridFS & executing Ollama LLM extraction pipeline...";
+  }
 
   try {
     const formData = new FormData();
@@ -1070,24 +1166,30 @@ async function submitResearchMoreUpload() {
       method: "POST",
       body: formData
     });
+    if (!upRes.ok) throw new Error("Upload to GridFS failed.");
     const uploadedDocs = await upRes.json();
 
-    // 2. Incremental Run
+    // 2. Incremental Run with LLM extraction
     const docIds = uploadedDocs.map(d => d.id);
-    await fetch(`${API_BASE}/api/projects/${activeProjectId}/research-more`, {
+    const runRes = await fetch(`${API_BASE}/api/projects/${activeProjectId}/research-more`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ documentIds: docIds })
     });
+    if (!runRes.ok) throw new Error("Extraction pipeline execution failed.");
 
     closeModal("researchMoreModal");
     fileInput.value = "";
-    await loadProjectDetails(activeProjectId);
+    if (statusMsg) statusMsg.style.display = "none";
+
+    // Switch to Workspace and reload fresh evidence graph
+    await openProjectWorkspace(activeProjectId);
   } catch (err) {
     alert("Upload failed: " + err.message);
   } finally {
     submitBtn.textContent = "Upload & Ingest";
     submitBtn.disabled = false;
+    if (statusMsg) statusMsg.style.display = "none";
   }
 }
 
@@ -1108,16 +1210,26 @@ async function submitCreateProject() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, description: desc, userId: userId })
     });
+    if (!res.ok) throw new Error("Failed to create project on server.");
     const created = await res.json();
     closeModal("newProjectModal");
+    document.getElementById("newProjectName").value = "";
+    document.getElementById("newProjectDesc").value = "";
     activeProjectId = created.id;
-    fetchProjects();
+    // Immediately open newly created project workspace
+    await openProjectWorkspace(created.id);
   } catch (err) {
     alert("Failed to create project: " + err.message);
   }
 }
 
 function formatBytes(bytes) {
+  if (!bytes || bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+}
   if (!bytes || bytes === 0) return "0 B";
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB"];
