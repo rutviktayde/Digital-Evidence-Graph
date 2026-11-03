@@ -3,6 +3,7 @@ package com.digital.evidencegraph.controller;
 import com.digital.evidencegraph.dbms.service.SqlMirrorService;
 import com.digital.evidencegraph.model.Project;
 import com.digital.evidencegraph.repository.Repositories.*;
+import com.digital.evidencegraph.service.AuthService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -31,13 +32,14 @@ public class ProjectController {
     private final RunRepository runRepo;
     private final AnalysisResultRepository analysisRepo;
     private final SqlMirrorService sqlMirrorService;
+    private final AuthService authService;
 
     @PostMapping
     public ResponseEntity<Project> createProject(@RequestBody Project project) {
         if (project.getName() == null || project.getName().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        if (project.getUserId() == null) {
+        if (project.getUserId() == null || project.getUserId().isBlank()) {
             project.setUserId("user_default");
         }
         project.setGraphVersion(1);
@@ -48,6 +50,10 @@ public class ProjectController {
 
         Project saved = projectRepo.save(project);
         sqlMirrorService.syncProject(saved);
+
+        // Sync into User's hierarchical document
+        authService.syncUserProjectDataEntities(saved.getUserId(), saved.getId(), saved.getName(), saved.getDescription(), 1);
+
         log.info("Created new research project: id={}, name={}", saved.getId(), saved.getName());
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }

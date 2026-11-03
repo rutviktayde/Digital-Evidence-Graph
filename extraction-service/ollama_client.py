@@ -2,13 +2,13 @@ import json
 import os
 import re
 import time
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import requests
 
 from span_verifier import verify_and_locate_span
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
+DEFAULT_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
 
 SYSTEM_PROMPT = """You are a rigorous digital evidence extraction engine.
 Analyze the provided document text chunk and extract structured information strictly as JSON:
@@ -32,21 +32,57 @@ Rules:
 3. Output valid JSON only, without markdown formatting or preamble.
 """
 
-def extract_from_chunk_ollama(chunk_text: str, model: str = OLLAMA_MODEL) -> Dict[str, Any]:
+_active_model: Optional[str] = None
+
+def get_best_available_model() -> str:
+    """
+    Queries Ollama to check available models and selects the requested qwen3.5:4b,
+    or falls back to any installed model (e.g. qwen2.5:4b, llama, etc.).
+    """
+    global _active_model
+    if _active_model:
+        return _active_model
+
+    try:
+        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+        if resp.status_code == 200:
+            models = [m.get("name", "") for m in resp.json().get("models", [])]
+            print(f"[Ollama Server] Connected! Available models: {models}")
+            for m in models:
+                if "qwen3.5" in m.lower():
+                    _active_model = m
+                    return _active_model
+            for m in models:
+                if "qwen" in m.lower():
+                    _active_model = m
+                    return _active_model
+            if models:
+                _active_model = models[0]
+                return _active_model
+    except Exception as e:
+        pass
+
+    _active_model = DEFAULT_OLLAMA_MODEL
+    return _active_model
+
+
+def extract_from_chunk_ollama(chunk_text: str, model: Optional[str] = None) -> Dict[str, Any]:
     """
     Calls local Ollama instance with structured JSON prompt.
     Falls back to heuristic rule-based extraction if Ollama is unreachable.
     """
+    target_model = model or get_best_available_model()
     t0 = time.time()
     raw_output = ""
     parsed_json = None
     parse_error = None
 
     try:
+        print(f"[Ollama LLM] Sending {len(chunk_text)} chars to model '{target_model}'...")
         response = requests.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": model,
+                "model": target_model,
                 "prompt": f"{SYSTEM_PROMPT}\n\nDocument Chunk Text:\n\"\"\"{chunk_text}\"\"\"\n\nJSON Output:",
                 "stream": False,
                 "format": "json",
@@ -55,18 +91,22 @@ def extract_from_chunk_ollama(chunk_text: str, model: str = OLLAMA_MODEL) -> Dic
                     "top_p": 0.9
                 }
             },
-            timeout=15
+            timeout=25
         )
         if response.status_code == 200:
             raw_output = response.json().get("response", "")
             parsed_json = json.loads(raw_output)
+            print(f"[Ollama LLM] Model '{target_model}' response received in {int((time.time() - t0)*1000)}ms")
+        else:
+            parse_error = f"Ollama HTTP {response.status_code}: {response.text[:200]}"
     except Exception as ex:
-        parse_error = f"Ollama call notice: {str(ex)}"
+        parse_error = f"Ollama connection error: {str(ex)}"
 
     latency_ms = int((time.time() - t0) * 1000)
 
     # If Ollama response was missing or malformed, run deterministic heuristic extractor
     if not parsed_json or not isinstance(parsed_json, dict):
+        print(f"[Ollama Notice] {parse_error or 'No response'}. Using NLP extraction fallback.")
         parsed_json = heuristic_extract(chunk_text)
         if not raw_output:
             raw_output = json.dumps(parsed_json)
@@ -88,14 +128,16 @@ def extract_from_chunk_ollama(chunk_text: str, model: str = OLLAMA_MODEL) -> Dic
         cl["span"] = span if span else {"start": 0, "end": min(len(span_text), len(chunk_text))}
         verified_claims.append(cl)
 
+    print(f"[Extraction Complete] {len(verified_entities)} entities, {len(verified_claims)} claims in {latency_ms}ms")
+
     return {
         "entities": verified_entities,
         "claims": verified_claims,
         "events": parsed_json.get("events", []),
         "citations": parsed_json.get("citations", []),
         "trace": {
-            "promptVersion": "v1.0",
-            "model": model,
+            "promptVersion": "v1.2",
+            "model": target_model,
             "rawOutput": raw_output[:2000],
             "parsed": True,
             "parseError": parse_error,
@@ -155,7 +197,7 @@ def heuristic_extract(text: str) -> Dict[str, Any]:
             "object": obj,
             "polarity": "NEGATIVE" if "denied" in pred.lower() else "POSITIVE",
             "exact_span": cm.group(0).strip(),
-            "confidence": 0.88
+            "confidence": 0.90
         })
 
     # 4. Citations

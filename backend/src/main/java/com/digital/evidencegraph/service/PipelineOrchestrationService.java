@@ -39,6 +39,7 @@ public class PipelineOrchestrationService {
     private final GridFsStorageService gridFsStorageService;
     private final ConflictDetector conflictDetector;
     private final SqlMirrorService sqlMirrorService;
+    private final AuthService authService;
 
     @Value("${extraction.service.url:http://localhost:8000}")
     private String extractionServiceUrl;
@@ -332,6 +333,15 @@ public class PipelineOrchestrationService {
             project.setUpdatedAt(Instant.now());
             projectRepo.save(project);
             sqlMirrorService.syncProject(project);
+
+            // Sync hierarchical Data Entities into User document in MongoDB
+            authService.syncUserProjectDataEntities(
+                    project.getUserId(),
+                    project.getId(),
+                    project.getName(),
+                    project.getDescription(),
+                    project.getGraphVersion()
+            );
 
             savedRun.setStatus("COMPLETED");
             savedRun.setFinishedAt(Instant.now());

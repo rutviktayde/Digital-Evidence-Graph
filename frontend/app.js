@@ -7,6 +7,8 @@ let transform = { x: 0, y: 0, k: 1 };
 let isDragging = false;
 let draggedNode = null;
 let dragStart = { x: 0, y: 0 };
+let currentUser = null;
+let currentAuthMode = "login";
 
 const API_BASE = window.location.origin;
 
@@ -27,10 +29,116 @@ window.addEventListener("resize", resizeCanvas);
 document.addEventListener("DOMContentLoaded", () => {
   resizeCanvas();
   setupCanvasEvents();
+  initAuth();
   fetchProjects();
   loadDbmsSchema();
   testTautology();
 });
+
+// --- Authentication System ---
+function initAuth() {
+  const saved = localStorage.getItem("deg_user");
+  if (saved) {
+    try {
+      currentUser = JSON.parse(saved);
+    } catch (e) {
+      currentUser = null;
+    }
+  }
+  if (!currentUser) {
+    // Default to admin account if not yet signed in
+    currentUser = { id: "user_default", username: "admin", email: "admin@evidencegraph.local" };
+    localStorage.setItem("deg_user", JSON.stringify(currentUser));
+  }
+  updateAuthUI();
+}
+
+function updateAuthUI() {
+  const badge = document.getElementById("userBadge");
+  const nameDisp = document.getElementById("usernameDisplay");
+  const signOutBtn = document.getElementById("signOutBtn");
+  const signInBtn = document.getElementById("signInBtn");
+  const signUpBtn = document.getElementById("signUpBtn");
+
+  if (currentUser && currentUser.username) {
+    nameDisp.textContent = currentUser.username;
+    badge.style.display = "inline-flex";
+    signOutBtn.style.display = "inline-block";
+    signInBtn.style.display = "none";
+    signUpBtn.style.display = "none";
+  } else {
+    badge.style.display = "none";
+    signOutBtn.style.display = "none";
+    signInBtn.style.display = "inline-block";
+    signUpBtn.style.display = "inline-block";
+  }
+}
+
+function openAuthModal(mode) {
+  currentAuthMode = mode || "login";
+  setAuthMode(currentAuthMode);
+  document.getElementById("authErrorMsg").style.display = "none";
+  document.getElementById("authUsername").value = "";
+  document.getElementById("authPassword").value = "";
+  document.getElementById("authModal").classList.add("open");
+}
+
+function setAuthMode(mode) {
+  currentAuthMode = mode;
+  const isRegister = mode === "register";
+  document.getElementById("authModalTitle").textContent = isRegister ? "Create Account" : "Sign In";
+  document.getElementById("authSubmitBtn").textContent = isRegister ? "Register" : "Sign In";
+  document.getElementById("authEmailField").style.display = isRegister ? "block" : "none";
+  document.getElementById("authTabLogin").className = isRegister ? "tab-link" : "tab-link active";
+  document.getElementById("authTabRegister").className = isRegister ? "tab-link active" : "tab-link";
+  document.getElementById("authErrorMsg").style.display = "none";
+}
+
+async function submitAuth() {
+  const username = document.getElementById("authUsername").value.trim();
+  const password = document.getElementById("authPassword").value;
+  const email = document.getElementById("authEmail").value.trim();
+  const errorEl = document.getElementById("authErrorMsg");
+
+  if (!username || !password) {
+    errorEl.textContent = "Please enter both username and password.";
+    errorEl.style.display = "block";
+    return;
+  }
+
+  const endpoint = currentAuthMode === "register" ? "/api/auth/register" : "/api/auth/login";
+  const payload = currentAuthMode === "register" ? { username, email, password } : { username, password };
+
+  try {
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      errorEl.textContent = data.message || "Authentication failed.";
+      errorEl.style.display = "block";
+      return;
+    }
+
+    currentUser = { id: data.userId, username: data.username, email: data.email, token: data.token };
+    localStorage.setItem("deg_user", JSON.stringify(currentUser));
+    updateAuthUI();
+    closeModal("authModal");
+    fetchProjects();
+  } catch (err) {
+    errorEl.textContent = "Server error: " + err.message;
+    errorEl.style.display = "block";
+  }
+}
+
+function signOut() {
+  localStorage.removeItem("deg_user");
+  currentUser = null;
+  updateAuthUI();
+  openAuthModal("login");
+}
 
 // --- Tab Navigation ---
 function switchTab(tabId) {
@@ -65,12 +173,25 @@ function switchTab(tabId) {
 // --- Project Management ---
 async function fetchProjects() {
   try {
-    const res = await fetch(`${API_BASE}/api/projects`);
-    const projects = await res.json();
+    const userId = currentUser ? currentUser.id : "user_default";
+    const res = await fetch(`${API_BASE}/api/projects?userId=${userId}`);
+    let projects = await res.json();
     const select = document.getElementById("projectSelect");
     select.innerHTML = "";
 
     if (projects.length === 0) {
+      // If user has no projects, fetch all or create empty project
+      const allRes = await fetch(`${API_BASE}/api/projects`);
+      projects = await allRes.json();
+    }
+
+    if (projects.length === 0) {
+      document.getElementById("activeProjectTitle").textContent = "No Projects";
+      document.getElementById("statDocs").textContent = "0 documents";
+      document.getElementById("statNodes").textContent = "0 graph nodes";
+      document.getElementById("statConflicts").textContent = "0 potential contradiction reports";
+      graphData = { nodes: [], edges: [] };
+      renderGraph();
       return;
     }
 
@@ -302,6 +423,21 @@ function renderGraph() {
   // Background grid dots (very subtle)
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (graphData.nodes.length === 0) {
+    ctx.restore();
+    ctx.save();
+    ctx.fillStyle = "#475569";
+    ctx.font = "bold 14px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("No documents or entities in this project yet.", canvas.width / 2, canvas.height / 2 - 12);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("Click '+ Research More!' above to upload your files & extract live evidence via Ollama.", canvas.width / 2, canvas.height / 2 + 14);
+    ctx.restore();
+    return;
+  }
 
   ctx.translate(transform.x, transform.y);
   ctx.scale(transform.k, transform.k);
@@ -966,10 +1102,11 @@ async function submitCreateProject() {
   if (!name.trim()) return alert("Project name is required.");
 
   try {
+    const userId = currentUser ? currentUser.id : "user_default";
     const res = await fetch(`${API_BASE}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, description: desc })
+      body: JSON.stringify({ name, description: desc, userId: userId })
     });
     const created = await res.json();
     closeModal("newProjectModal");

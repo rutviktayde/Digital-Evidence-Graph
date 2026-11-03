@@ -41,6 +41,16 @@
       </div>
 
       <div class="nav-actions">
+        <!-- Auth Profile Badge / Login Buttons -->
+        <div id="authContainer" style="display: flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem;">
+          <span id="userBadge" style="font-size: 0.85rem; font-weight: 600; color: #334155; display: none;">
+            👤 <span id="usernameDisplay">Admin</span>
+          </span>
+          <button id="signOutBtn" class="btn-minimal" style="display: none;" onclick="signOut()">Sign Out</button>
+          <button id="signInBtn" class="btn-minimal" onclick="openAuthModal('login')">Sign In</button>
+          <button id="signUpBtn" class="btn-minimal" onclick="openAuthModal('register')">Register</button>
+        </div>
+
         <button class="btn-minimal" onclick="openNewProjectModal()">+ New Project</button>
         <button class="btn-blue" onclick="openResearchMoreModal()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -308,6 +318,43 @@
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
         <button class="btn-minimal" onclick="closeModal('researchMoreModal')">Cancel</button>
         <button id="uploadSubmitBtn" class="btn-blue" onclick="submitResearchMoreUpload()">Upload & Ingest</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Authentication (Sign In / Register) -->
+  <div id="authModal" class="modal-overlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div id="authModalTitle" class="modal-title">Sign In</div>
+        <button onclick="closeModal('authModal')" style="background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer;">&times;</button>
+      </div>
+
+      <div style="display: flex; gap: 1rem; border-bottom: 1px solid var(--border-color); margin-bottom: 1.25rem;">
+        <button id="authTabLogin" class="tab-link active" onclick="setAuthMode('login')">Sign In</button>
+        <button id="authTabRegister" class="tab-link" onclick="setAuthMode('register')">Register</button>
+      </div>
+
+      <div class="form-field">
+        <label>Username</label>
+        <input type="text" id="authUsername" class="form-ctrl" placeholder="e.g. asha or admin">
+      </div>
+
+      <div id="authEmailField" class="form-field" style="display: none;">
+        <label>Email Address</label>
+        <input type="email" id="authEmail" class="form-ctrl" placeholder="name@domain.com">
+      </div>
+
+      <div class="form-field">
+        <label>Password</label>
+        <input type="password" id="authPassword" class="form-ctrl" placeholder="••••••••">
+      </div>
+
+      <div id="authErrorMsg" style="color: #dc2626; font-size: 0.8125rem; margin-bottom: 0.75rem; display: none;"></div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem;">
+        <button class="btn-minimal" onclick="closeModal('authModal')">Cancel</button>
+        <button id="authSubmitBtn" class="btn-blue" onclick="submitAuth()">Sign In</button>
       </div>
     </div>
   </div>
