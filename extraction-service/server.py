@@ -39,13 +39,20 @@ class ExtractionHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
-        if parsed.path == "/api/health":
+        if parsed.path in ["/", "/api/health"]:
             self.send_json(200, {
                 "status": "UP",
-                "service": "Digital Evidence Graph Extraction Service",
+                "service": "Digital Evidence Graph Extraction Service (Python)",
+                "port": PORT,
                 "model": OLLAMA_MODEL,
                 "ollamaUrl": OLLAMA_URL,
-                "supportedFormats": ["PDF", "DOCX", "TXT", "IMAGE"]
+                "supportedFormats": ["PDF", "DOCX", "TXT", "IMAGE (OCR)"],
+                "endpoints": {
+                    "health": "/api/health",
+                    "extract": "POST /api/extract",
+                    "processChunks": "POST /api/process-chunks"
+                },
+                "uiUrl": "http://localhost:8080/"
             })
         else:
             self.send_json(404, {"error": "Endpoint not found"})

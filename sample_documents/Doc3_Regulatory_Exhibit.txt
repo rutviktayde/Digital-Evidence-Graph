@@ -1,0 +1,10 @@
+# Document 3: Federal Trade Commission Exhibit A
+Document Ref: FTC-EXHIBIT-2024-C
+Citing: Report-2024-B
+
+The Federal Trade Commission initiated an inquiry into quantum communications market consolidation in Boston and Delaware.
+Acme Corporation submitted confidential documentation regarding the purchase of Nexus Tech.
+Financial records confirmed that Acme Corporation transferred $50 Million to Nexus Tech on February 10, 2024.
+Investigators noted that Dr. Alice Vance was appointed Vice President of Engineering at Acme Corporation.
+Project Titan development milestones were reviewed for antitrust compliance.
+Acme Corporation stated that Project Titan will be deployed across North America.
