@@ -1,4 +1,4 @@
-// Digital Evidence Graph & Logic Lab Application Script
+// Digital Evidence Graph & Logic Lab Application Script (Verity Aesthetic)
 
 let activeProjectId = null;
 let graphData = { nodes: [], edges: [] };
@@ -15,6 +15,7 @@ const canvas = document.getElementById("graphCanvas");
 const ctx = canvas.getContext("2d");
 
 function resizeCanvas() {
+  if (!canvas || !canvas.parentElement) return;
   const rect = canvas.parentElement.getBoundingClientRect();
   canvas.width = rect.width;
   canvas.height = rect.height;
@@ -31,18 +32,30 @@ document.addEventListener("DOMContentLoaded", () => {
   testTautology();
 });
 
-// --- Tab Switching ---
+// --- Tab Navigation ---
 function switchTab(tabId) {
-  document.querySelectorAll(".tab-content").forEach(el => el.classList.remove("active"));
-  document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
-  document.getElementById(tabId).classList.add("active");
+  document.querySelectorAll(".tab-pane").forEach(el => el.classList.remove("active"));
+  document.querySelectorAll(".tab-link").forEach(el => el.classList.remove("active"));
+  
+  const pane = document.getElementById(tabId);
+  if (pane) pane.classList.add("active");
 
-  const btnIndex = tabId === "graphTab" ? 0 : tabId === "logicLabTab" ? 1 : 2;
-  document.querySelectorAll(".tab-btn")[btnIndex].classList.add("active");
+  const tabLinks = Array.from(document.querySelectorAll(".tab-link"));
+  const tabNames = ["graphTab", "conflictsTab", "timelineTab", "provenanceTab", "dmLabTab", "dbmsTab"];
+  const idx = tabNames.indexOf(tabId);
+  if (idx !== -1 && tabLinks[idx]) {
+    tabLinks[idx].classList.add("active");
+  }
 
   if (tabId === "graphTab") {
     resizeCanvas();
-  } else if (tabId === "logicLabTab") {
+  } else if (tabId === "conflictsTab") {
+    loadConflictsTab();
+  } else if (tabId === "timelineTab") {
+    loadTimelineTab();
+  } else if (tabId === "provenanceTab") {
+    loadProvenanceTab();
+  } else if (tabId === "dmLabTab") {
     loadLogicLabData();
   } else if (tabId === "dbmsTab") {
     loadDbmsReports();
@@ -58,8 +71,6 @@ async function fetchProjects() {
     select.innerHTML = "";
 
     if (projects.length === 0) {
-      // Auto-create default sample project
-      await createInitialSampleProject();
       return;
     }
 
@@ -74,32 +85,24 @@ async function fetchProjects() {
       activeProjectId = projects[0].id;
     }
     select.value = activeProjectId;
+    
+    // Update Title in UI
+    const activeProj = projects.find(p => p.id === activeProjectId);
+    if (activeProj) {
+      document.getElementById("activeProjectTitle").textContent = activeProj.name || "Verity";
+    }
+
     loadProjectDetails(activeProjectId);
   } catch (err) {
     console.error("Failed to fetch projects:", err);
   }
 }
 
-async function createInitialSampleProject() {
-  try {
-    const res = await fetch(`${API_BASE}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Project Apollo Investigation",
-        description: "Cross-document inquiry into corporate disclosures and supplier contracts."
-      })
-    });
-    const proj = await res.json();
-    activeProjectId = proj.id;
-    fetchProjects();
-  } catch (err) {
-    console.error("Failed to create sample project:", err);
-  }
-}
-
 function onProjectChange() {
   activeProjectId = document.getElementById("projectSelect").value;
+  const select = document.getElementById("projectSelect");
+  const selectedText = select.options[select.selectedIndex].text;
+  document.getElementById("activeProjectTitle").textContent = selectedText;
   loadProjectDetails(activeProjectId);
 }
 
@@ -110,86 +113,124 @@ async function loadProjectDetails(projectId) {
     const pRes = await fetch(`${API_BASE}/api/projects/${projectId}`);
     const proj = await pRes.json();
     if (proj.stats) {
-      document.getElementById("statDocs").textContent = proj.stats.documents || 0;
-      document.getElementById("statEntities").textContent = proj.stats.entities || 0;
-      document.getElementById("statClaims").textContent = proj.stats.claims || 0;
-      document.getElementById("statConflicts").textContent = proj.stats.conflicts || 0;
+      document.getElementById("statDocs").textContent = `${proj.stats.documents || 0} documents`;
+      const totalNodes = (proj.stats.documents || 0) + (proj.stats.entities || 0) + (proj.stats.claims || 0);
+      document.getElementById("statNodes").textContent = `${totalNodes} graph nodes`;
+      document.getElementById("statConflicts").textContent = `${proj.stats.conflicts || 0} potential contradiction reports`;
     }
-    document.getElementById("graphVersionLabel").textContent = `v${proj.graphVersion || 1}`;
 
-    // 2. Fetch Documents List
-    const dRes = await fetch(`${API_BASE}/api/projects/${projectId}/documents`);
-    const docs = await dRes.json();
-    renderDocumentList(docs);
-
-    // 3. Fetch Graph
-    loadEvidenceGraph(projectId);
+    // 2. Fetch Graph
+    await loadEvidenceGraph(projectId);
   } catch (err) {
     console.error("Error loading project:", err);
   }
 }
 
-function renderDocumentList(docs) {
-  const container = document.getElementById("documentList");
-  document.getElementById("docCountBadge").textContent = docs.length;
-  container.innerHTML = "";
-
-  if (docs.length === 0) {
-    container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.8rem; text-align: center; padding: 1rem;">No documents uploaded. Click 'Research More!' to add files.</div>`;
-    return;
-  }
-
-  docs.forEach(doc => {
-    const item = document.createElement("div");
-    item.className = "doc-item";
-    const badgeClass = doc.format === "PDF" ? "badge-pdf" : doc.format === "DOCX" ? "badge-docx" : doc.format === "IMAGE" ? "badge-image" : "badge-txt";
-    item.innerHTML = `
-      <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px;">
-        <div style="font-size: 0.85rem; font-weight: 600; color: #fff;">${doc.title}</div>
-        <div style="font-size: 0.7rem; color: var(--text-muted);">${formatBytes(doc.sizeBytes)} • ${doc.status}</div>
-      </div>
-      <span class="doc-badge ${badgeClass}">${doc.format}</span>
-    `;
-    item.onclick = () => selectDocumentNode(doc);
-    container.appendChild(item);
-  });
-}
-
-function selectDocumentNode(doc) {
-  const foundNode = graphData.nodes.find(n => n.id === "doc_" + doc.id);
-  if (foundNode) {
-    selectNode(foundNode);
-    // Center view on node
-    transform.x = canvas.width / 2 - foundNode.x * transform.k;
-    transform.y = canvas.height / 2 - foundNode.y * transform.k;
-    renderGraph();
-  }
-}
-
-// --- Evidence Graph Loading & Simulation ---
+// --- Graph Construction & Physics Layout ---
 async function loadEvidenceGraph(projectId) {
   try {
     const res = await fetch(`${API_BASE}/api/projects/${projectId}/graph`);
     const data = await res.json();
     
-    // Position nodes using force-directed layout
-    const width = canvas.width || 800;
+    // Also fetch claims to render amber claim boxes like reference image
+    const claimsRes = await fetch(`${API_BASE}/api/projects/${projectId}/claims`);
+    const claims = await claimsRes.json();
+
+    const width = canvas.width || 900;
     const height = canvas.height || 600;
 
-    graphData.nodes = data.nodes.map((n, i) => {
-      const angle = (i / data.nodes.length) * 2 * Math.PI;
-      const radius = n.kind === "DOCUMENT" ? 180 : 280;
-      return {
+    let allNodes = [];
+
+    // 1. Cylindrical Document Nodes
+    const docNodes = data.nodes.filter(n => n.kind === "DOCUMENT");
+    docNodes.forEach((n, idx) => {
+      const angle = (idx / Math.max(1, docNodes.length)) * 2 * Math.PI;
+      const radius = 220;
+      allNodes.push({
         ...n,
-        x: width / 2 + Math.cos(angle) * radius + (Math.random() - 0.5) * 40,
-        y: height / 2 + Math.sin(angle) * radius + (Math.random() - 0.5) * 40,
+        kind: "DOCUMENT",
+        x: width / 2 + Math.cos(angle) * radius,
+        y: height / 2 + Math.sin(angle) * radius,
         vx: 0,
         vy: 0,
-        radius: n.kind === "DOCUMENT" ? 36 : 22
-      };
+        width: 140,
+        height: 80
+      });
     });
 
-    graphData.edges = data.edges;
+    // 2. Amber Claim Nodes (Matching Reference Image)
+    claims.forEach((c, idx) => {
+      const angle = (idx / Math.max(1, claims.length)) * 2 * Math.PI + 0.3;
+      const radius = 120 + (idx % 3) * 60;
+      allNodes.push({
+        id: "claim_" + c.id,
+        label: c.text,
+        kind: "CLAIM",
+        claimData: c,
+        x: width / 2 + Math.cos(angle) * radius,
+        y: height / 2 + Math.sin(angle) * radius,
+        vx: 0,
+        vy: 0,
+        width: Math.min(220, Math.max(120, c.text.length * 6.5 + 20)),
+        height: 24
+      });
+    });
+
+    // 3. Circular Entity Nodes
+    const entNodes = data.nodes.filter(n => n.kind === "ENTITY");
+    entNodes.forEach((n, idx) => {
+      const angle = (idx / Math.max(1, entNodes.length)) * 2 * Math.PI + 0.6;
+      const radius = 300 + (idx % 2) * 50;
+      allNodes.push({
+        ...n,
+        kind: "ENTITY",
+        x: width / 2 + Math.cos(angle) * radius,
+        y: height / 2 + Math.sin(angle) * radius,
+        vx: 0,
+        vy: 0,
+        radius: 9
+      });
+    });
+
+    graphData.nodes = allNodes;
+
+    // Build edges linking claims to subjects/objects & documents
+    let allEdges = [];
+    claims.forEach(c => {
+      if (c.subjectId) {
+        allEdges.push({
+          from: "claim_" + c.id,
+          to: "ent_" + c.subjectId,
+          label: "HasSubject"
+        });
+      }
+      if (c.objectId) {
+        allEdges.push({
+          from: "claim_" + c.id,
+          to: "ent_" + c.objectId,
+          label: "HasObject"
+        });
+      }
+      if (c.documentId) {
+        allEdges.push({
+          from: "claim_" + c.id,
+          to: "doc_" + c.documentId,
+          label: "Source"
+        });
+      }
+    });
+
+    // Add inter-entity relationship edges
+    data.edges.forEach(e => {
+      allEdges.push({
+        from: e.from,
+        to: e.to,
+        label: e.label || "Related"
+      });
+    });
+
+    graphData.edges = allEdges;
+
     runPhysicsSimulation();
     renderGraph();
   } catch (err) {
@@ -200,18 +241,18 @@ async function loadEvidenceGraph(projectId) {
 function runPhysicsSimulation() {
   const nodes = graphData.nodes;
   const edges = graphData.edges;
-  const kRepulsion = 8000;
-  const kSpring = 0.04;
-  const damping = 0.85;
+  const kRepulsion = 7000;
+  const kSpring = 0.035;
+  const damping = 0.82;
 
-  for (let step = 0; step < 80; step++) {
+  for (let step = 0; step < 90; step++) {
     // Repulsion
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const dx = nodes[j].x - nodes[i].x;
         const dy = nodes[j].y - nodes[i].y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        if (dist < 400) {
+        if (dist < 350) {
           const force = kRepulsion / (dist * dist);
           const fx = (dx / dist) * force;
           const fy = (dy / dist) * force;
@@ -231,7 +272,7 @@ function runPhysicsSimulation() {
         const dx = target.x - source.x;
         const dy = target.y - source.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const targetDist = 150;
+        const targetDist = 130;
         const force = (dist - targetDist) * kSpring;
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
@@ -242,7 +283,7 @@ function runPhysicsSimulation() {
       }
     });
 
-    // Update positions
+    // Positions update
     nodes.forEach(n => {
       n.x += n.vx * damping;
       n.y += n.vy * damping;
@@ -252,16 +293,20 @@ function runPhysicsSimulation() {
   }
 }
 
-// --- Canvas Rendering with 3D Cylindrical Document Containers ---
+// --- Canvas Rendering (Matching Reference Image Perfectly) ---
 function renderGraph() {
+  if (!ctx) return;
   ctx.save();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Apply pan & zoom
+  // Background grid dots (very subtle)
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
   ctx.translate(transform.x, transform.y);
   ctx.scale(transform.k, transform.k);
 
-  // Draw Edges
+  // 1. Draw Edges
   graphData.edges.forEach(edge => {
     const source = graphData.nodes.find(n => n.id === edge.from);
     const target = graphData.nodes.find(n => n.id === edge.to);
@@ -270,50 +315,32 @@ function renderGraph() {
     ctx.beginPath();
     ctx.moveTo(source.x, source.y);
     ctx.lineTo(target.x, target.y);
-    ctx.strokeStyle = "rgba(100, 116, 139, 0.45)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.0;
     ctx.stroke();
 
-    // Arrow
-    const angle = Math.atan2(target.y - source.y, target.x - source.x);
-    const arrowDist = target.radius + 6;
-    const ax = target.x - Math.cos(angle) * arrowDist;
-    const ay = target.y - Math.sin(angle) * arrowDist;
-
-    ctx.save();
-    ctx.translate(ax, ay);
-    ctx.rotate(angle);
-    ctx.fillStyle = "#64748b";
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-8, -4);
-    ctx.lineTo(-8, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Edge Label
-    if (edge.label) {
+    // Subtle edge label (e.g. HasSubject, HasObject)
+    if (edge.label && edge.label !== "Source") {
       const midX = (source.x + target.x) / 2;
       const midY = (source.y + target.y) / 2;
-      ctx.fillStyle = "rgba(17, 24, 39, 0.85)";
-      ctx.fillRect(midX - 25, midY - 9, 50, 18);
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "9px sans-serif";
+      ctx.fillStyle = "#64748b";
+      ctx.font = "8px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(edge.label, midX, midY);
+      ctx.fillText(edge.label, midX, midY - 3);
     }
   });
 
-  // Draw Nodes
+  // 2. Draw Nodes (Documents, Claims, Entities)
   graphData.nodes.forEach(node => {
     const isSelected = selectedNode && selectedNode.id === node.id;
 
-    if (node.kind === "DOCUMENT" || node.shape === "cylinder") {
-      draw3DCylinderNode(ctx, node, isSelected);
+    if (node.kind === "DOCUMENT") {
+      drawReferenceCylinder(ctx, node, isSelected);
+    } else if (node.kind === "CLAIM") {
+      drawReferenceClaimBox(ctx, node, isSelected);
     } else {
-      drawEntityNode(ctx, node, isSelected);
+      drawReferenceEntityNode(ctx, node, isSelected);
     }
   });
 
@@ -321,34 +348,36 @@ function renderGraph() {
 }
 
 /**
- * Renders Document Nodes as 3D Cylindrical Containers (User Explicit Requirement)
+ * 3D Cylindrical Container matching the reference image:
+ * Light bluish body with subtle shading, top ellipse, dark blue outline, centered label.
  */
-function draw3DCylinderNode(ctx, node, isSelected) {
-  const w = 48;
-  const h = 56;
+function drawReferenceCylinder(ctx, node, isSelected) {
+  const w = node.width || 140;
+  const h = node.height || 80;
   const rx = w / 2;
-  const ry = 10;
+  const ry = 14;
   const x = node.x;
   const y = node.y;
 
   ctx.save();
 
-  // Selection Glow
+  // Highlight glow if selected
   if (isSelected) {
-    ctx.shadowColor = "#38bdf8";
-    ctx.shadowBlur = 18;
+    ctx.shadowColor = "#3b82f6";
+    ctx.shadowBlur = 12;
   }
 
-  // 1. Cylinder Body (Gradient)
+  // Cylinder Body (Linear gradient for 3D metallic curvature)
   const bodyGrad = ctx.createLinearGradient(x - rx, y, x + rx, y);
-  bodyGrad.addColorStop(0, "#1e293b");
-  bodyGrad.addColorStop(0.3, "#334155");
-  bodyGrad.addColorStop(0.7, "#475569");
-  bodyGrad.addColorStop(1, "#1e293b");
+  bodyGrad.addColorStop(0, "#cbd5e1");
+  bodyGrad.addColorStop(0.2, "#e2e8f0");
+  bodyGrad.addColorStop(0.5, "#dbeafe");
+  bodyGrad.addColorStop(0.8, "#bfdbfe");
+  bodyGrad.addColorStop(1, "#cbd5e1");
 
   ctx.fillStyle = bodyGrad;
-  ctx.strokeStyle = isSelected ? "#38bdf8" : "#64748b";
-  ctx.lineWidth = isSelected ? 2.5 : 1.5;
+  ctx.strokeStyle = isSelected ? "#2563eb" : "#64748b";
+  ctx.lineWidth = isSelected ? 2.5 : 1.2;
 
   ctx.beginPath();
   ctx.moveTo(x - rx, y - h / 2 + ry);
@@ -359,11 +388,11 @@ function draw3DCylinderNode(ctx, node, isSelected) {
   ctx.fill();
   ctx.stroke();
 
-  // 2. Cylinder Top Ellipse
+  // Cylinder Top Ellipse
   const topGrad = ctx.createLinearGradient(x - rx, y - h / 2, x + rx, y - h / 2);
-  topGrad.addColorStop(0, "#475569");
-  topGrad.addColorStop(0.5, "#64748b");
-  topGrad.addColorStop(1, "#334155");
+  topGrad.addColorStop(0, "#e2e8f0");
+  topGrad.addColorStop(0.5, "#eff6ff");
+  topGrad.addColorStop(1, "#dbeafe");
 
   ctx.fillStyle = topGrad;
   ctx.beginPath();
@@ -371,70 +400,119 @@ function draw3DCylinderNode(ctx, node, isSelected) {
   ctx.fill();
   ctx.stroke();
 
-  // 3. Document Format Icon & Title
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = "bold 9px sans-serif";
+  // Cylinder Label (Centered, Dark Bold Text)
+  ctx.fillStyle = "#1e293b";
+  ctx.font = "bold 10px -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(node.type || "DOC", x, y + 2);
 
-  // Label Below
-  ctx.fillStyle = "#cbd5e1";
-  ctx.font = "10px sans-serif";
-  const truncatedLabel = node.label.length > 16 ? node.label.substring(0, 14) + "…" : node.label;
-  ctx.fillText(truncatedLabel, x, y + h / 2 + 12);
+  const title = node.label || "Document";
+  if (title.length > 20) {
+    const p1 = title.substring(0, 18);
+    const p2 = title.substring(18, 36) + (title.length > 36 ? "…" : "");
+    ctx.fillText(p1, x, y - 2);
+    ctx.fillText(p2, x, y + 10);
+  } else {
+    ctx.fillText(title, x, y + 4);
+  }
 
   ctx.restore();
 }
 
 /**
- * Renders Entity Nodes (Pills with vibrant type colors)
+ * Claim Box matching the reference image:
+ * Warm yellowish/amber pill box with orange border and dark amber text.
  */
-function drawEntityNode(ctx, node, isSelected) {
-  const r = node.radius || 22;
-  const x = node.x;
-  const y = node.y;
-
-  // Color by type
-  let color = "#3b82f6";
-  if (node.type === "ORGANIZATION") color = "#10b981";
-  else if (node.type === "PRODUCT") color = "#8b5cf6";
-  else if (node.type === "LOCATION") color = "#f59e0b";
-  else if (node.type === "DATE") color = "#f43f5e";
+function drawReferenceClaimBox(ctx, node, isSelected) {
+  const w = node.width || 160;
+  const h = node.height || 22;
+  const x = node.x - w / 2;
+  const y = node.y - h / 2;
+  const r = 5;
 
   ctx.save();
 
   if (isSelected) {
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 16;
+    ctx.shadowColor = "#f59e0b";
+    ctx.shadowBlur = 10;
   }
 
+  // Rounded rectangle
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, 2 * Math.PI);
-  ctx.fillStyle = "#111827";
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fillStyle = isSelected ? "#fef3c7" : "#fffbeb";
   ctx.fill();
-  ctx.lineWidth = isSelected ? 3 : 2;
-  ctx.strokeStyle = color;
+  ctx.strokeStyle = isSelected ? "#d97706" : "#f59e0b";
+  ctx.lineWidth = isSelected ? 2.0 : 1.0;
   ctx.stroke();
 
-  // Inner icon dot
-  ctx.beginPath();
-  ctx.arc(x, y - 4, 5, 0, 2 * Math.PI);
-  ctx.fillStyle = color;
-  ctx.fill();
-
-  // Node Label
-  ctx.fillStyle = "#f3f4f6";
-  ctx.font = "10px sans-serif";
+  // Label
+  ctx.fillStyle = "#78350f";
+  ctx.font = "9.5px -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const truncatedLabel = node.label.length > 12 ? node.label.substring(0, 10) + "…" : node.label;
-  ctx.fillText(truncatedLabel, x, y + 10);
+
+  let label = node.label || "";
+  if (label.length > 34) {
+    label = label.substring(0, 32) + "…";
+  }
+  ctx.fillText(label, node.x, node.y);
 
   ctx.restore();
 }
 
-// --- Canvas Interactions (Pan, Zoom, Drag, Select) ---
+/**
+ * Entity Node matching the reference image:
+ * Small circular node with light blue fill and adjacent label.
+ */
+function drawReferenceEntityNode(ctx, node, isSelected) {
+  const r = node.radius || 9;
+  const x = node.x;
+  const y = node.y;
+
+  ctx.save();
+
+  if (isSelected) {
+    ctx.shadowColor = "#0284c7";
+    ctx.shadowBlur = 8;
+  }
+
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, 2 * Math.PI);
+  ctx.fillStyle = isSelected ? "#bae6fd" : "#e0f2fe";
+  ctx.fill();
+  ctx.strokeStyle = "#0284c7";
+  ctx.lineWidth = isSelected ? 2.5 : 1.2;
+  ctx.stroke();
+
+  // Text label positioned above or below circle
+  ctx.fillStyle = "#334155";
+  ctx.font = "10px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(node.label || "", x, y - r - 7);
+
+  ctx.restore();
+}
+
+// --- Canvas Navigation Controls (Pan & Zoom Buttons) ---
+function panGraph(dx, dy) {
+  transform.x += dx;
+  transform.y += dy;
+  renderGraph();
+}
+
+function zoomGraph(factor) {
+  transform.k = Math.min(Math.max(transform.k * factor, 0.25), 3.5);
+  renderGraph();
+}
+
+function resetGraphView() {
+  transform = { x: 0, y: 0, k: 1 };
+  renderGraph();
+}
+
+// --- Mouse Events (Pan, Zoom, Select) ---
 function setupCanvasEvents() {
   canvas.addEventListener("mousedown", e => {
     const mouse = getCanvasMousePos(e);
@@ -474,7 +552,7 @@ function setupCanvasEvents() {
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
     const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
-    transform.k = Math.min(Math.max(transform.k * zoomFactor, 0.3), 3.0);
+    transform.k = Math.min(Math.max(transform.k * zoomFactor, 0.25), 3.5);
     renderGraph();
   });
 }
@@ -489,9 +567,19 @@ function getCanvasMousePos(e) {
 
 function findNodeAt(x, y) {
   return graphData.nodes.find(n => {
-    const dx = n.x - x;
-    const dy = n.y - y;
-    return Math.sqrt(dx * dx + dy * dy) <= (n.radius + 10);
+    if (n.kind === "DOCUMENT") {
+      const halfW = (n.width || 140) / 2;
+      const halfH = (n.height || 80) / 2;
+      return x >= n.x - halfW && x <= n.x + halfW && y >= n.y - halfH && y <= n.y + halfH;
+    } else if (n.kind === "CLAIM") {
+      const halfW = (n.width || 160) / 2;
+      const halfH = (n.height || 22) / 2;
+      return x >= n.x - halfW && x <= n.x + halfW && y >= n.y - halfH && y <= n.y + halfH;
+    } else {
+      const dx = n.x - x;
+      const dy = n.y - y;
+      return Math.sqrt(dx * dx + dy * dy) <= (n.radius + 8);
+    }
   });
 }
 
@@ -499,40 +587,48 @@ function selectNode(node) {
   selectedNode = node;
   renderGraph();
 
-  // Open Inspector
   const panel = document.getElementById("inspectorPanel");
   panel.classList.add("open");
 
-  document.getElementById("inspectorKindBadge").textContent = `${node.kind} (${node.type || "GENERIC"})`;
+  const badge = document.getElementById("inspectorKindBadge");
+  badge.textContent = node.kind;
+  badge.className = `badge ${node.kind === "DOCUMENT" ? "badge-doc" : node.kind === "CLAIM" ? "badge-claim" : "badge-entity"}`;
+
   document.getElementById("inspectorTitle").textContent = node.label;
 
   const metricsContainer = document.getElementById("inspectorMetrics");
   metricsContainer.innerHTML = "";
 
-  if (node.metrics) {
-    Object.entries(node.metrics).forEach(([key, val]) => {
-      const row = document.createElement("div");
-      row.className = "metric-row";
-      row.innerHTML = `<span class="metric-key">${key}:</span><span class="metric-val">${val}</span>`;
-      metricsContainer.appendChild(row);
-    });
-  }
-
-  const actions = document.getElementById("inspectorActions");
-  actions.innerHTML = "";
   if (node.kind === "DOCUMENT") {
     const docId = node.id.replace("doc_", "");
-    actions.innerHTML = `
-      <a href="${API_BASE}/api/documents/${docId}/download" class="btn-primary" style="text-decoration: none; font-size: 0.8rem; text-align: center; width: 100%;">
-        Download File from GridFS
+    metricsContainer.innerHTML = `
+      <div class="inspector-row"><span class="inspector-key">Type:</span><span class="inspector-val">Cylindrical Container</span></div>
+      <div class="inspector-row"><span class="inspector-key">Format:</span><span class="inspector-val">${node.type || "PDF"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Storage:</span><span class="inspector-val">MongoDB GridFS</span></div>
+    `;
+    document.getElementById("inspectorActions").innerHTML = `
+      <a href="${API_BASE}/api/documents/${docId}/download" class="btn-blue" style="text-decoration: none; justify-content: center; width: 100%;">
+        Download Original File
       </a>
     `;
-  } else if (node.kind === "ENTITY") {
-    actions.innerHTML = `
-      <button class="graph-btn" style="width: 100%; border-color: var(--accent-purple);" onclick="lockEntity('${node.id.replace("ent_", "")}')">
-        Lock / Protect Entity (Manual)
-      </button>
+  } else if (node.kind === "CLAIM") {
+    const c = node.claimData || {};
+    metricsContainer.innerHTML = `
+      <div class="inspector-row"><span class="inspector-key">Predicate:</span><span class="inspector-val">${c.predicate || "N/A"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Polarity:</span><span class="inspector-val">${c.polarity || "POSITIVE"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Confidence:</span><span class="inspector-val">${((c.confidence || 0.9) * 100).toFixed(0)}%</span></div>
+      <div class="inspector-row"><span class="inspector-key">Time:</span><span class="inspector-val">${c.time && c.time.start ? c.time.start : "Unspecified"}</span></div>
     `;
+    document.getElementById("inspectorActions").innerHTML = ``;
+  } else {
+    const m = node.metrics || {};
+    metricsContainer.innerHTML = `
+      <div class="inspector-row"><span class="inspector-key">Type:</span><span class="inspector-val">${node.type || "OTHER"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Degree:</span><span class="inspector-val">${m.degree || 1}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Mentions:</span><span class="inspector-val">${m.mentionCount || 1}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Confidence:</span><span class="inspector-val">${((m.avgConfidence || 0.9) * 100).toFixed(0)}%</span></div>
+    `;
+    document.getElementById("inspectorActions").innerHTML = ``;
   }
 }
 
@@ -542,116 +638,131 @@ function closeInspector() {
   renderGraph();
 }
 
-function resetGraphView() {
-  transform = { x: 0, y: 0, k: 1 };
-  renderGraph();
-}
+// --- Tabs Loading Handlers ---
 
-// --- Pipeline Ingestion & "Research More!" ---
-async function triggerProcess() {
+// 1. Conflicts Tab
+async function loadConflictsTab() {
+  const container = document.getElementById("conflictsListContainer");
   if (!activeProjectId) return;
-  const btn = document.getElementById("processBtn");
-  btn.textContent = "Processing Pipeline...";
-  btn.disabled = true;
-
   try {
-    const res = await fetch(`${API_BASE}/api/projects/${activeProjectId}/process`, { method: "POST" });
-    const run = await res.json();
-    console.log("Run finished:", run);
-    await loadProjectDetails(activeProjectId);
-  } catch (err) {
-    console.error("Pipeline run failed:", err);
-  } finally {
-    btn.textContent = "Run Pipeline";
-    btn.disabled = false;
-  }
-}
-
-async function submitResearchMoreUpload() {
-  const fileInput = document.getElementById("fileUploadInput");
-  const userWeight = document.getElementById("uploadUserWeight").value || 0.85;
-
-  if (!fileInput.files || fileInput.files.length === 0) {
-    alert("Please select at least one file to upload.");
-    return;
-  }
-
-  const submitBtn = document.getElementById("uploadSubmitBtn");
-  submitBtn.textContent = "Uploading & Ingesting...";
-  submitBtn.disabled = true;
-
-  try {
-    const formData = new FormData();
-    for (let f of fileInput.files) {
-      formData.append("files", f);
+    const res = await fetch(`${API_BASE}/api/projects/${activeProjectId}/conflicts`);
+    const conflicts = await res.json();
+    if (conflicts.length === 0) {
+      container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.85rem;">No open contradictions found.</div>`;
+      return;
     }
-    formData.append("userWeight", userWeight);
-
-    // 1. Upload files to GridFS & create DocumentMetadata
-    const upRes = await fetch(`${API_BASE}/api/projects/${activeProjectId}/documents/upload`, {
-      method: "POST",
-      body: formData
+    let html = `<div style="display: flex; flex-direction: column; gap: 0.75rem;">`;
+    conflicts.forEach(cf => {
+      html += `
+        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 1rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+            <span style="font-weight: 700; color: #b45309; font-size: 0.85rem;">${cf.ruleId} • ${cf.severity}</span>
+            <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a;">${cf.status}</span>
+          </div>
+          <div style="font-size: 0.85rem; color: #1e293b; font-weight: 600; margin-bottom: 0.3rem;">${cf.explanation}</div>
+          ${cf.benignNote ? `<div style="font-size: 0.75rem; color: #78350f;">Note: ${cf.benignNote}</div>` : ""}
+        </div>
+      `;
     });
-    const uploadedDocs = await upRes.json();
-
-    // 2. Run incremental "Research More!" pipeline
-    const docIds = uploadedDocs.map(d => d.id);
-    await fetch(`${API_BASE}/api/projects/${activeProjectId}/research-more`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ documentIds: docIds })
-    });
-
-    closeModal("researchMoreModal");
-    fileInput.value = "";
-    await loadProjectDetails(activeProjectId);
+    html += `</div>`;
+    container.innerHTML = html;
   } catch (err) {
-    console.error("Research More! failed:", err);
-    alert("Upload failed: " + err.message);
-  } finally {
-    submitBtn.textContent = "Upload & Ingest";
-    submitBtn.disabled = false;
+    console.error("Conflicts error:", err);
   }
 }
 
-// --- Logic Lab API Calls ---
+// 2. Timeline Tab (AVL Tree Chronology)
+async function loadTimelineTab() {
+  const container = document.getElementById("timelineContainer");
+  if (!activeProjectId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/projects/${activeProjectId}/claims`);
+    const claims = await res.json();
+    const datedClaims = claims.filter(c => c.time && c.time.start).sort((a, b) => a.time.start.localeCompare(b.time.start));
+
+    if (datedClaims.length === 0) {
+      container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.85rem;">No dated timeline events extracted yet.</div>`;
+      return;
+    }
+
+    let html = `<div style="display: flex; flex-direction: column; gap: 0.6rem;">`;
+    datedClaims.forEach(dc => {
+      html += `
+        <div style="display: flex; gap: 1rem; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #f1f5f9;">
+          <span style="font-weight: 700; color: var(--primary-blue); font-size: 0.85rem; width: 90px;">${dc.time.start}</span>
+          <span style="font-size: 0.85rem; color: #1e293b;">${dc.text}</span>
+        </div>
+      `;
+    });
+    html += `</div>`;
+    container.innerHTML = html;
+  } catch (err) {
+    console.error("Timeline error:", err);
+  }
+}
+
+// 3. Provenance Tab (GridFS Downloads & Chunks)
+async function loadProvenanceTab() {
+  const tbody = document.getElementById("provenanceTableBody");
+  if (!activeProjectId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/projects/${activeProjectId}/documents`);
+    const docs = await res.json();
+    tbody.innerHTML = "";
+    docs.forEach(doc => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td style="font-weight: 600;">${doc.title}</td>
+        <td><span class="badge badge-doc">${doc.format}</span></td>
+        <td>${formatBytes(doc.sizeBytes)}</td>
+        <td><span style="color: #16a34a; font-weight: 600;">${doc.status}</span></td>
+        <td style="font-family: monospace; font-size: 0.75rem; color: var(--text-muted);">${doc.sha256 ? doc.sha256.substring(0, 16) + "…" : "N/A"}</td>
+        <td><a href="${API_BASE}/api/documents/${doc.id}/download" class="btn-minimal" style="text-decoration: none;">Download</a></td>
+      `;
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    console.error("Provenance error:", err);
+  }
+}
+
+// 4. Logic Lab Tab (Warshall Transitivity, Relations, Hasse)
 async function loadLogicLabData() {
   if (!activeProjectId) return;
   try {
-    // 1. Transitivity Matrix (Warshall's Algorithm)
+    // Transitivity Closure
     const tRes = await fetch(`${API_BASE}/api/logic-lab/transitivity/${activeProjectId}`);
     const tData = await tRes.json();
     renderTransitivityMatrix(tData);
 
-    // 2. Relation Properties
+    // Relations
     const rRes = await fetch(`${API_BASE}/api/logic-lab/relations/${activeProjectId}`);
     const rData = await rRes.json();
     renderRelationProperties(rData);
 
-    // 3. Hasse Diagram
+    // Hasse
     const hRes = await fetch(`${API_BASE}/api/logic-lab/hasse/${activeProjectId}`);
     const hData = await hRes.json();
     renderHasseDiagram(hData);
   } catch (err) {
-    console.error("Logic Lab data error:", err);
+    console.error("Logic Lab error:", err);
   }
 }
 
 function renderTransitivityMatrix(data) {
   const container = document.getElementById("transitivityMatrixContainer");
   if (!data || !data.nodeLabels || data.nodeLabels.length === 0) {
-    container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.8rem; padding: 1rem; text-align: center;">No extracted entity relations to build matrix. Ingest documents first!</div>`;
+    container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.85rem; padding: 1rem;">No entity relations found to construct matrix.</div>`;
     return;
   }
-
-  let html = `<table class="matrix-table"><thead><tr><th>Node</th>`;
-  data.nodeLabels.forEach(l => html += `<th>${l.substring(0, 8)}</th>`);
+  let html = `<table class="matrix-grid"><thead><tr><th>Node</th>`;
+  data.nodeLabels.forEach(l => html += `<th>${l.substring(0, 10)}</th>`);
   html += `</tr></thead><tbody>`;
 
   data.transitiveClosureMatrix.forEach((row, i) => {
-    html += `<tr><th>${data.nodeLabels[i].substring(0, 8)}</th>`;
+    html += `<tr><th>${data.nodeLabels[i].substring(0, 10)}</th>`;
     row.forEach((val, j) => {
-      const cls = val ? "matrix-val-1" : "matrix-val-0";
+      const cls = val ? "val-1" : "val-0";
       html += `<td class="${cls}">${val ? 1 : 0}</td>`;
     });
     html += `</tr>`;
@@ -659,29 +770,28 @@ function renderTransitivityMatrix(data) {
   html += `</tbody></table>`;
   container.innerHTML = html;
 
-  // Inferred edges list
-  const inferredContainer = document.getElementById("inferredRelationsList");
+  const inf = document.getElementById("inferredRelationsList");
   if (data.newlyInferredEdges && data.newlyInferredEdges.length > 0) {
-    inferredContainer.innerHTML = `<div style="font-weight: 700; color: var(--accent-cyan); margin-bottom: 0.3rem;">Newly Inferred Transitive Links:</div>` +
+    inf.innerHTML = `<div style="font-weight: 700; color: #0284c7; margin-bottom: 0.25rem;">Newly Inferred Transitive Links:</div>` +
       data.newlyInferredEdges.map(e => `<div>• <strong>${e.from}</strong> ➔ <strong>${e.to}</strong> <span style="color: var(--text-muted);">(${e.reasoning})</span></div>`).join("");
   } else {
-    inferredContainer.innerHTML = `<div style="color: var(--text-muted);">No indirect transitive closures discovered.</div>`;
+    inf.innerHTML = `<div style="color: var(--text-muted); font-size: 0.8rem;">No indirect transitive closures discovered.</div>`;
   }
 }
 
 function renderRelationProperties(data) {
   const container = document.getElementById("relationPropertiesContainer");
   container.innerHTML = `
-    <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
-      <span class="doc-badge ${data.isReflexive ? 'badge-txt' : 'badge-pdf'}">Reflexive: ${data.isReflexive}</span>
-      <span class="doc-badge ${data.isSymmetric ? 'badge-txt' : 'badge-pdf'}">Symmetric: ${data.isSymmetric}</span>
-      <span class="doc-badge ${data.isAntisymmetric ? 'badge-txt' : 'badge-pdf'}">Antisymmetric: ${data.isAntisymmetric}</span>
-      <span class="doc-badge ${data.isTransitive ? 'badge-txt' : 'badge-pdf'}">Transitive: ${data.isTransitive}</span>
+    <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
+      <span class="badge ${data.isReflexive ? 'badge-entity' : 'badge-claim'}">Reflexive: ${data.isReflexive}</span>
+      <span class="badge ${data.isSymmetric ? 'badge-entity' : 'badge-claim'}">Symmetric: ${data.isSymmetric}</span>
+      <span class="badge ${data.isAntisymmetric ? 'badge-entity' : 'badge-claim'}">Antisymmetric: ${data.isAntisymmetric}</span>
+      <span class="badge ${data.isTransitive ? 'badge-entity' : 'badge-claim'}">Transitive: ${data.isTransitive}</span>
     </div>
-    <div style="margin-top: 0.5rem; font-weight: 600; color: ${data.isEquivalenceRelation ? '#34d399' : data.isPartialOrder ? '#60a5fa' : '#f59e0b'};">
-      Classification: ${data.isEquivalenceRelation ? 'Equivalence Relation (Partitions Space)' : data.isPartialOrder ? 'Partial Order (Poset)' : 'Directed General Binary Relation'}
+    <div style="font-weight: 700; color: var(--primary-blue); font-size: 0.85rem; margin-bottom: 0.35rem;">
+      Type: ${data.isEquivalenceRelation ? 'Equivalence Relation' : data.isPartialOrder ? 'Partial Order (Poset)' : 'General Binary Relation'}
     </div>
-    <div style="color: var(--text-muted); font-size: 0.8rem; margin-top: 0.3rem;">
+    <div style="color: var(--text-muted); font-size: 0.8rem;">
       ${(data.propertyDetails || []).map(d => `<div>• ${d}</div>`).join("")}
     </div>
   `;
@@ -690,16 +800,16 @@ function renderRelationProperties(data) {
 function renderHasseDiagram(data) {
   const container = document.getElementById("hasseDiagramContainer");
   if (!data || !data.coveringEdges || data.coveringEdges.length === 0) {
-    container.innerHTML = `<div style="color: var(--text-muted); padding: 0.5rem;">No strict partial order coverings found.</div>`;
+    container.innerHTML = `<div style="color: var(--text-muted); font-size: 0.85rem;">No poset covering relations present.</div>`;
     return;
   }
   container.innerHTML = `
-    <div style="font-weight: 600; margin-bottom: 0.4rem; color: #a78bfa;">Covering Relations (Transitive Reduction):</div>
-    ${data.coveringEdges.map(e => `<div style="padding: 0.2rem 0;">${e.from} <span style="color: var(--accent-cyan);">⪯</span> ${e.to}</div>`).join("")}
+    <div style="font-weight: 600; font-size: 0.85rem; color: #1e293b; margin-bottom: 0.4rem;">Covering Relations (Transitive Reduction):</div>
+    ${data.coveringEdges.map(e => `<div style="font-size: 0.8125rem; padding: 0.15rem 0;">${e.from} <span style="color: #2563eb;">⪯</span> ${e.to}</div>`).join("")}
   `;
 }
 
-// --- Tautology Checker & Combinatorics ---
+// 5. Tautology & Combinatorics
 async function testTautology() {
   const expr = document.getElementById("tautologyInput").value;
   try {
@@ -710,20 +820,19 @@ async function testTautology() {
     });
     const result = await res.json();
     
-    const classBadge = document.getElementById("tautologyClassification");
-    const color = result.classification === "TAUTOLOGY" ? "#34d399" : result.classification === "CONTRADICTION" ? "#f87171" : "#fbbf24";
-    classBadge.innerHTML = `Classification: <span style="color: ${color};">${result.classification}</span> (Satisfaction: ${(result.satisfactionRatio * 100).toFixed(0)}%)`;
+    const badge = document.getElementById("tautologyClassification");
+    const color = result.classification === "TAUTOLOGY" ? "#16a34a" : result.classification === "CONTRADICTION" ? "#dc2626" : "#d97706";
+    badge.innerHTML = `Classification: <span style="color: ${color};">${result.classification}</span> (${(result.satisfactionRatio * 100).toFixed(0)}% Satisfiable)`;
 
-    // Render Truth Table
-    let html = `<table class="matrix-table"><thead><tr>`;
+    let html = `<table class="clean-table" style="font-size: 0.75rem;"><thead><tr>`;
     result.variables.forEach(v => html += `<th>${v}</th>`);
     html += `<th>Result</th></tr></thead><tbody>`;
 
     result.truthAssignments.forEach((row, i) => {
       html += `<tr>`;
       result.variables.forEach(v => html += `<td>${row[v] ? 'T' : 'F'}</td>`);
-      const resVal = result.results[i];
-      html += `<td style="font-weight: 700; color: ${resVal ? '#34d399' : '#f87171'};">${resVal ? 'T' : 'F'}</td></tr>`;
+      const val = result.results[i];
+      html += `<td style="font-weight: 700; color: ${val ? '#16a34a' : '#dc2626'};">${val ? 'T' : 'F'}</td></tr>`;
     });
     html += `</tbody></table>`;
     document.getElementById("truthTableContainer").innerHTML = html;
@@ -740,15 +849,15 @@ async function computeCombinatorics() {
     const res = await fetch(`${API_BASE}/api/logic-lab/combinatorics`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items, r: rVal, sampleLimit: 15 })
+      body: JSON.stringify({ items, r: rVal, sampleLimit: 12 })
     });
     const data = await res.json();
     document.getElementById("combinatoricsOutput").innerHTML = `
-      <div style="font-weight: 700; color: var(--accent-cyan); margin-bottom: 0.3rem;">
+      <div style="font-weight: 700; color: #1e293b; font-size: 0.85rem; margin-bottom: 0.3rem;">
         Total Subsets: C(${data.n}, ${data.r}) = ${data.combinationsCount} | P(${data.n}, ${data.r}) = ${data.permutationsCount}
       </div>
-      <div style="color: var(--text-muted); margin-bottom: 0.2rem;">Sample Combinations of Size ${data.r}:</div>
-      <div style="max-height: 120px; overflow-y: auto; background: var(--bg-primary); padding: 0.5rem; border-radius: 0.375rem;">
+      <div style="color: var(--text-muted); font-size: 0.75rem; margin-bottom: 0.2rem;">Sample Combinations of Size ${data.r}:</div>
+      <div style="max-height: 100px; overflow-y: auto; background: #f8fafc; padding: 0.5rem; border-radius: 4px; font-size: 0.75rem; border: 1px solid var(--border-color);">
         ${data.sampleCombinations.map(c => `<div>{ ${c.join(", ")} }</div>`).join("")}
       </div>
     `;
@@ -757,7 +866,7 @@ async function computeCombinatorics() {
   }
 }
 
-// --- DBMS Module Reports & Schema ---
+// 6. DBMS & SQL Reports
 async function loadDbmsReports() {
   if (!activeProjectId) return;
   try {
@@ -765,22 +874,22 @@ async function loadDbmsReports() {
     const data = await res.json();
 
     // Entity Distribution Table
-    let entHtml = `<table class="matrix-table"><thead><tr><th>Entity Type</th><th>Count</th><th>Avg Degree</th><th>Avg Confidence</th></tr></thead><tbody>`;
+    let entHtml = `<table class="clean-table"><thead><tr><th>Entity Type</th><th>Count</th><th>Avg Degree</th><th>Avg Confidence</th></tr></thead><tbody>`;
     (data.entityDistribution || []).forEach(r => {
       entHtml += `<tr><td><strong>${r.entityType}</strong></td><td>${r.count}</td><td>${r.avgDegree.toFixed(1)}</td><td>${(r.avgConfidence * 100).toFixed(1)}%</td></tr>`;
     });
     entHtml += `</tbody></table>`;
     document.getElementById("dbmsEntityReportContainer").innerHTML = entHtml;
 
-    // Document Metrics Table (Relational JOIN)
-    let docHtml = `<table class="matrix-table"><thead><tr><th>Document</th><th>Format</th><th>Claims Count</th><th>Avg Claim Conf</th></tr></thead><tbody>`;
+    // Document Metrics Table
+    let docHtml = `<table class="clean-table"><thead><tr><th>Document</th><th>Format</th><th>Claims Count</th><th>Avg Claim Conf</th></tr></thead><tbody>`;
     (data.documentMetrics || []).forEach(r => {
-      docHtml += `<tr><td>${r.title}</td><td><span class="doc-badge badge-txt">${r.format}</span></td><td>${r.claimCount}</td><td>${(r.avgClaimConfidence * 100).toFixed(1)}%</td></tr>`;
+      docHtml += `<tr><td>${r.title}</td><td><span class="badge badge-doc">${r.format}</span></td><td>${r.claimCount}</td><td>${(r.avgClaimConfidence * 100).toFixed(1)}%</td></tr>`;
     });
     docHtml += `</tbody></table>`;
     document.getElementById("dbmsDocReportContainer").innerHTML = docHtml;
   } catch (err) {
-    console.error("DBMS Reports error:", err);
+    console.error("DBMS error:", err);
   }
 }
 
@@ -790,7 +899,7 @@ async function loadDbmsSchema() {
     const schema = await res.text();
     document.getElementById("dbmsSchemaCode").textContent = schema;
   } catch (err) {
-    console.error("Schema fetch error:", err);
+    console.error("Schema error:", err);
   }
 }
 
@@ -799,7 +908,54 @@ function downloadSqlDump() {
   window.open(`${API_BASE}/api/dbms/dump/${activeProjectId}`, "_blank");
 }
 
-// --- Modals ---
+// --- Upload & Ingestion ("Research More!") ---
+async function submitResearchMoreUpload() {
+  const fileInput = document.getElementById("fileUploadInput");
+  const userWeight = document.getElementById("uploadUserWeight").value || 0.85;
+
+  if (!fileInput.files || fileInput.files.length === 0) {
+    alert("Please select at least one document to upload.");
+    return;
+  }
+
+  const submitBtn = document.getElementById("uploadSubmitBtn");
+  submitBtn.textContent = "Uploading & Ingesting...";
+  submitBtn.disabled = true;
+
+  try {
+    const formData = new FormData();
+    for (let f of fileInput.files) {
+      formData.append("files", f);
+    }
+    formData.append("userWeight", userWeight);
+
+    // 1. Upload to GridFS
+    const upRes = await fetch(`${API_BASE}/api/projects/${activeProjectId}/documents/upload`, {
+      method: "POST",
+      body: formData
+    });
+    const uploadedDocs = await upRes.json();
+
+    // 2. Incremental Run
+    const docIds = uploadedDocs.map(d => d.id);
+    await fetch(`${API_BASE}/api/projects/${activeProjectId}/research-more`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documentIds: docIds })
+    });
+
+    closeModal("researchMoreModal");
+    fileInput.value = "";
+    await loadProjectDetails(activeProjectId);
+  } catch (err) {
+    alert("Upload failed: " + err.message);
+  } finally {
+    submitBtn.textContent = "Upload & Ingest";
+    submitBtn.disabled = false;
+  }
+}
+
+// Modals
 function openNewProjectModal() { document.getElementById("newProjectModal").classList.add("open"); }
 function openResearchMoreModal() { document.getElementById("researchMoreModal").classList.add("open"); }
 function closeModal(id) { document.getElementById(id).classList.remove("open"); }
@@ -824,7 +980,6 @@ async function submitCreateProject() {
   }
 }
 
-// Helpers
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return "0 B";
   const k = 1024;
