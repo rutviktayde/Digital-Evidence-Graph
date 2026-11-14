@@ -79,29 +79,45 @@ def extract_from_chunk_ollama(chunk_text: str, model: Optional[str] = None) -> D
     parse_error = None
 
     try:
-        print(f"[Ollama LLM] Sending {len(chunk_text)} chars to model '{target_model}'...")
+        # Build request payload – disable thinking and allocate a generous token budget
+        print(f"[Ollama LLM] Sending {len(chunk_text)} chars to model '{target_model}' (think=False, num_predict=1500)...")
+        payload = {
+            "model": target_model,
+            "prompt": f"{SYSTEM_PROMPT}\n\nDocument Chunk Text:\n\"\"\"{chunk_text}\"\"\"\n\nJSON Output:",
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "options": {
+                "temperature": 0.0,
+                "top_p": 0.9,
+                "num_predict": 1500
+            }
+        }
         response = requests.post(
             f"{OLLAMA_URL}/api/generate",
-            json={
-                "model": target_model,
-                "prompt": f"{SYSTEM_PROMPT}\n\nDocument Chunk Text:\n\"\"\"{chunk_text}\"\"\"\n\nJSON Output:",
-                "stream": False,
-                "format": "json",
-                "options": {
-                    "temperature": 0.0,
-                    "top_p": 0.9
-                }
-            },
-            timeout=25
+            json=payload,
+            timeout=120
         )
         if response.status_code == 200:
             raw_output = response.json().get("response", "")
-            parsed_json = json.loads(raw_output)
-            print(f"[Ollama LLM] Model '{target_model}' response received in {int((time.time() - t0)*1000)}ms")
+            if not raw_output:
+                parse_error = "Empty response from Ollama"
+                parsed_json = None
+            else:
+                try:
+                    parsed_json = json.loads(raw_output)
+                    print(f"[Ollama LLM] Model '{target_model}' responded in {int((time.time() - t0)*1000)}ms")
+                except json.JSONDecodeError as je:
+                    parse_error = f"JSON decode error: {je}"
+                    parsed_json = None
         else:
             parse_error = f"Ollama HTTP {response.status_code}: {response.text[:200]}"
+    except requests.exceptions.Timeout as toe:
+        parse_error = f"Ollama timeout after 120s: {toe}"
+    except requests.exceptions.ConnectionError as ce:
+        parse_error = f"Ollama connection error: {ce}"
     except Exception as ex:
-        parse_error = f"Ollama connection error: {str(ex)}"
+        parse_error = f"Ollama unexpected error: {ex}"
 
     latency_ms = int((time.time() - t0) * 1000)
 

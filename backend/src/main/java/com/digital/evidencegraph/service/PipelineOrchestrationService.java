@@ -366,26 +366,58 @@ public class PipelineOrchestrationService {
 
     private Map<String, Object> callExtractionService(String filename, byte[] fileBytes, String mime) {
         try {
-            RestClient restClient = RestClient.builder().baseUrl(extractionServiceUrl).build();
-            String base64Content = Base64.getEncoder().encodeToString(fileBytes);
+            // --------------------------------------------------------------------- //
+            // 1️⃣  Build RestTemplate with explicit time‑outs (15 s connect, 120 s read)
+            // --------------------------------------------------------------------- //
+            org.springframework.http.client.SimpleClientHttpRequestFactory requestFactory =
+                    new org.springframework.http.client.SimpleClientHttpRequestFactory();
+            requestFactory.setConnectTimeout(15_000);   // 15 seconds
+            requestFactory.setReadTimeout(120_000);    // 120 seconds
+            org.springframework.web.client.RestTemplate restTemplate =
+                    new org.springframework.web.client.RestTemplate(requestFactory);
 
-            Map<String, String> request = Map.of(
-                    "filename", filename,
-                    "mime", mime != null ? mime : "application/octet-stream",
-                    "content_base64", base64Content
-            );
+            // --------------------------------------------------------------------- //
+            // 2️⃣  Build request payload – contract unchanged (filename, mime, content_base64)
+            // --------------------------------------------------------------------- //
+            String base64Content = Base64.getEncoder().encodeToString(fileBytes);
+            java.util.Map<String, Object> request = new java.util.HashMap<>();
+            request.put("filename", filename);
+            request.put("mime", mime != null ? mime : "application/octet-stream");
+            request.put("content_base64", base64Content);
+
+            // --------------------------------------------------------------------- //
+            // 3️⃣  Log request metadata (no payload data!)
+            // --------------------------------------------------------------------- //
+            String targetUrl = extractionServiceUrl + "/api/extract";
+            log.info("Calling extraction service at {} for file '{}' (size {} bytes)",
+                    targetUrl, filename, fileBytes.length);
+
+            org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
+            headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+            org.springframework.http.HttpEntity<java.util.Map<String, Object>> entity =
+                    new org.springframework.http.HttpEntity<>(request, headers);
 
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = restClient.post()
-                    .uri("/api/extract")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
-                    .retrieve()
-                    .body(Map.class);
+            java.util.Map<String, Object> response = restTemplate.postForObject(
+                    targetUrl,
+                    entity,
+                    java.util.Map.class);
+
+            // --------------------------------------------------------------------- //
+            // 4️⃣  Log a concise view of the successful response (keys only)
+            // --------------------------------------------------------------------- //
+            if (response != null) {
+                log.debug("Extraction service returned keys: {}", response.keySet());
+            } else {
+                log.debug("Extraction service returned a null response");
+            }
 
             return response;
         } catch (Exception ex) {
-            log.warn("Extraction service call failed: {}. Running embedded fallback parser.", ex.getMessage());
+            // --------------------------------------------------------------------- //
+            // 5️⃣  Full exception + stack trace before falling back
+            // --------------------------------------------------------------------- //
+            log.warn("Extraction service call FAILED for file '{}'", filename, ex);
             return runEmbeddedFallback(filename, fileBytes);
         }
     }

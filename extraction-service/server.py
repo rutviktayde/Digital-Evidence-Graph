@@ -1,3 +1,4 @@
+import traceback
 import json
 import base64
 import os
@@ -59,8 +60,49 @@ class ExtractionHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        
+        
         content_length = int(self.headers.get("Content-Length", 0))
-        post_data = self.rfile.read(content_length)
+        transfer_encoding = self.headers.get("Transfer-Encoding")
+        content_type = self.headers.get("Content-Type")
+
+        print("\n[HTTP REQUEST DIAGNOSTICS]", flush=True)
+        print(f"Method: {self.command}", flush=True)
+        print(f"Path: {self.path}", flush=True)
+        print(f"Content-Type: {content_type}", flush=True)
+        print(f"Content-Length: {content_length}", flush=True)
+        print(f"Transfer-Encoding: {transfer_encoding}", flush=True)
+
+        # Read the request body according to its transfer encoding.
+        if transfer_encoding and "chunked" in transfer_encoding.lower():
+            body_parts = []
+
+            while True:
+                chunk_size_line = self.rfile.readline().strip()
+
+                # Ignore optional chunk extensions.
+                chunk_size = int(chunk_size_line.split(b";")[0], 16)
+
+                if chunk_size == 0:
+                    # Consume optional trailer headers and final blank line.
+                    while self.rfile.readline().strip():
+                        pass
+                    break
+
+                chunk_data = self.rfile.read(chunk_size)
+                body_parts.append(chunk_data)
+
+                # Consume CRLF after each chunk.
+                self.rfile.read(2)
+
+            post_data = b"".join(body_parts)
+
+        else:
+            post_data = self.rfile.read(content_length)
+
+        print(f"Actual body bytes received: {len(post_data)}", flush=True)
+
+
 
         if parsed.path == "/api/extract":
             try:
@@ -109,7 +151,19 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                 self.send_json(200, response_payload)
 
             except Exception as e:
-                self.send_json(500, {"error": str(e)})
+                print("\n[EXTRACTION ERROR] /api/extract failed", flush=True)
+                print(f"[ERROR TYPE] {type(e).__name__}", flush=True)
+                print(f"[ERROR MESSAGE] {str(e)}", flush=True)
+                traceback.print_exc()
+
+                try:
+                    self.send_json(500, {
+                        "error": str(e),
+                        "error_type": type(e).__name__
+                    })
+                except Exception:
+                    print("[RESPONSE ERROR] Could not send error response to client.", flush=True)
+                    traceback.print_exc()
 
         elif parsed.path == "/api/process-chunks":
             try:
