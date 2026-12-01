@@ -289,7 +289,7 @@ class PipelineOrchestrationServiceTest {
                 )),
                 "extractions", List.of(Map.of(
                         "seq", 1,
-                        "entities", List.of(Map.of("name", "Acme Corporation", "type", "ORGANIZATION")),
+                        "entities", List.of(Map.of("name", "Acme Corporation", "type", "ORGANIZATION"), Map.of("name", "Project Titan", "type", "PRODUCT")),
                         "claims", List.of(Map.of(
                                 "subject", "Acme Corporation",
                                 "predicate", "LAUNCHED",
@@ -319,6 +319,13 @@ class PipelineOrchestrationServiceTest {
         assertEquals(1, savedEvidences.size());
         Evidence evidence = savedEvidences.get(0);
         assertEquals(fragment.getId(), evidence.getEvidenceFragmentId());
+        assertEquals("VERIFIED", claim.getEvidenceStatus());
+        assertEquals(0, claim.getSpan().getStart());
+        assertEquals(39, claim.getSpan().getEnd());
+        assertEquals(1, savedRelationships.size());
+        assertEquals(List.of(claim.getId()), savedRelationships.get(0).getSupportingClaimIds());
+        assertEquals(List.of(fragment.getId()), savedRelationships.get(0).getEvidenceFragmentIds());
+        assertEquals("VERIFIED", savedRelationships.get(0).getEvidenceStatus());
     }
 
     @Test
@@ -332,7 +339,7 @@ class PipelineOrchestrationServiceTest {
                 )),
                 "extractions", List.of(Map.of(
                         "seq", 1,
-                        "entities", List.of(Map.of("name", "Acme Corporation", "type", "ORGANIZATION")),
+                        "entities", List.of(Map.of("name", "Acme Corporation", "type", "ORGANIZATION"), Map.of("name", "Project Titan", "type", "PRODUCT")),
                         "claims", List.of(Map.of(
                                 "subject", "Acme Corporation",
                                 "predicate", "LAUNCHED",
@@ -353,10 +360,37 @@ class PipelineOrchestrationServiceTest {
         assertEquals(1, savedClaims.size());
         Claim claim = savedClaims.get(0);
         assertTrue(claim.getEvidenceFragmentIds().isEmpty());
+        assertEquals("UNVERIFIED", claim.getEvidenceStatus());
 
-        assertEquals(1, savedEvidences.size());
-        Evidence evidence = savedEvidences.get(0);
-        assertNull(evidence.getEvidenceFragmentId());
+        assertTrue(savedEvidences.isEmpty(), "An unverified span must not create supporting evidence");
+        assertEquals(1, savedRelationships.size());
+        assertEquals("UNVERIFIED", savedRelationships.get(0).getEvidenceStatus());
+    }
+
+    @Test
+    void unresolvedSubjectDoesNotCreateEntityRelationship() {
+        mockExtractionResult = Map.of(
+                "chunks", List.of(Map.of("seq", 1, "text", "Acme Corporation launched Project Titan.")),
+                "extractions", List.of(Map.of("seq", 1,
+                        "entities", List.of(Map.of("name", "Project Titan", "type", "PRODUCT")),
+                        "claims", List.of(Map.of("subject", "Unknown Company", "predicate", "LAUNCHED", "object", "Project Titan", "exact_span", "unverified")))));
+        Run run = createServiceWithMockExtraction().executePipeline("proj-101", "MANUAL", List.of("doc-101"));
+        assertEquals("COMPLETED", run.getStatus());
+        assertNull(savedClaims.get(0).getSubjectId());
+        assertTrue(savedRelationships.isEmpty());
+    }
+
+    @Test
+    void unresolvedObjectDoesNotCreateEntityRelationship() {
+        mockExtractionResult = Map.of(
+                "chunks", List.of(Map.of("seq", 1, "text", "Acme Corporation launched Project Titan.")),
+                "extractions", List.of(Map.of("seq", 1,
+                        "entities", List.of(Map.of("name", "Acme Corporation", "type", "ORGANIZATION")),
+                        "claims", List.of(Map.of("subject", "Acme Corporation", "predicate", "LAUNCHED", "object", "Unknown Product", "exact_span", "unverified")))));
+        Run run = createServiceWithMockExtraction().executePipeline("proj-101", "MANUAL", List.of("doc-101"));
+        assertEquals("COMPLETED", run.getStatus());
+        assertNull(savedClaims.get(0).getObjectId());
+        assertTrue(savedRelationships.isEmpty());
     }
 
     @Test

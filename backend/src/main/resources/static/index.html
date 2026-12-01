@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Verity - Digital Evidence Graph</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=verity-projects-20261201-4">
 </head>
 <body>
 
@@ -13,8 +13,11 @@
   ======================================================== -->
   <header id="globalNav" class="top-nav">
     <div class="brand-container" onclick="handleBrandClick()">
-      <div class="brand-title">DIGITAL EVIDENCE GRAPH</div>
-      <div class="brand-badge">Intelligence Engine</div>
+      <div class="brand-copy">
+        <span class="brand-overline">Product</span>
+        <div class="brand-title">VERITY / DIGITAL EVIDENCE GRAPH</div>
+      </div>
+      <div class="brand-badge">Evidence Workspace v1.0</div>
     </div>
 
     <div class="nav-actions">
@@ -204,7 +207,15 @@
             <div class="section-eyebrow">NETWORK EXPLORER</div>
             <div class="section-title">Evidence graph</div>
           </div>
-          <div class="section-subtitle">Click a node to inspect its evidence source.</div>
+          <div class="graph-heading-tools">
+            <div class="section-subtitle">Click a node to inspect its evidence source.</div>
+            <div class="graph-legend" aria-label="Relationship evidence status">
+              <span class="legend-item"><i class="legend-dot verified"></i>Verified</span>
+              <span class="legend-item"><i class="legend-dot unverified"></i>Unverified</span>
+              <span class="legend-item"><i class="legend-dot inferred"></i>Inferred</span>
+              <span class="legend-item"><i class="legend-dot contradicted"></i>Contradicted</span>
+            </div>
+          </div>
         </div>
 
         <div class="graph-container">

@@ -237,18 +237,14 @@ public class PipelineOrchestrationService {
                                         .documentId(doc.getId())
                                         .chunkId(chunkId)
                                         .text(exactSpan != null ? exactSpan : subj + " " + pred + " " + obj)
-                                        .subjectId(subjId.orElse(subj))
+                                        .subjectId(subjId.filter(entityMap::containsKey).orElse(null))
                                         .predicate(pred)
-                                        .objectId(objId.orElse(obj))
+                                        .objectId(objId.filter(entityMap::containsKey).orElse(null))
                                         .polarity((String) rc.getOrDefault("polarity", "POSITIVE"))
                                         .confidence(0.9)
                                         .runId(savedRun.getId())
                                         .origin("AI")
                                         .build();
-
-                                Claim savedClaim = claimRepo.save(claim);
-                                claimsCount++;
-                                sqlMirrorService.syncClaim(savedClaim);
 
                                 Integer charStart = null;
                                 Integer charEnd = null;
@@ -312,24 +308,30 @@ public class PipelineOrchestrationService {
                                     }
                                 }
 
-                                // Save Evidence with fragment ID if available
-                                Evidence ev = Evidence.builder()
-                                        .projectId(projectId)
-                                        .claimId(savedClaim.getId())
-                                        .documentId(doc.getId())
-                                        .chunkId(chunkId)
-                                        .kind("SUPPORTS")
-                                        .score(0.9)
-                                        .excerpt(exactSpan)
-                                        .runId(savedRun.getId())
-                                        .evidenceFragmentId(fragmentId)
-                                        .build();
-                                evidenceRepo.save(ev);
-
-                                // Update Claim with fragment ID list when present
+                                // Only mark a claim verified when an exact source fragment was
+                                // checked against the stored chunk and persisted successfully.
                                 if (fragmentId != null) {
-                                    savedClaim.getEvidenceFragmentIds().add(fragmentId);
-                                    claimRepo.save(savedClaim);
+                                    claim.setSpan(Mention.TextSpan.builder().start(charStart).end(charEnd).build());
+                                    claim.setEvidenceStatus("VERIFIED");
+                                    claim.getEvidenceFragmentIds().add(fragmentId);
+                                }
+                                Claim savedClaim = claimRepo.save(claim);
+                                claimsCount++;
+                                sqlMirrorService.syncClaim(savedClaim);
+
+                                if (fragmentId != null) {
+                                    Evidence ev = Evidence.builder()
+                                            .projectId(projectId)
+                                            .claimId(savedClaim.getId())
+                                            .documentId(doc.getId())
+                                            .chunkId(chunkId)
+                                            .kind("SUPPORTS")
+                                            .score(0.9)
+                                            .excerpt(exactSpan)
+                                            .runId(savedRun.getId())
+                                            .evidenceFragmentId(fragmentId)
+                                            .build();
+                                    evidenceRepo.save(ev);
                                 }
                             }
                         }
@@ -377,7 +379,9 @@ public class PipelineOrchestrationService {
                     .filter(c -> Objects.equals(c.getRunId(), savedRun.getId()))
                     .toList();
             for (Claim c : currentRunClaims) {
-                if (c.getSubjectId() != null && c.getObjectId() != null) {
+                if (c.getSubjectId() != null && c.getObjectId() != null
+                        && entityMap.containsKey(c.getSubjectId())
+                        && entityMap.containsKey(c.getObjectId())) {
                     Relationship rel = Relationship.builder()
                             .projectId(projectId)
                             .from(new Relationship.NodeReference("ENTITY", c.getSubjectId()))
@@ -387,6 +391,8 @@ public class PipelineOrchestrationService {
                             .confidence(c.getConfidence())
                             .weight(Math.max(0.05, 1.0 - c.getConfidence()))
                             .supportingClaimIds(List.of(c.getId()))
+                            .evidenceFragmentIds(c.getEvidenceFragmentIds() != null ? c.getEvidenceFragmentIds() : List.of())
+                            .evidenceStatus("VERIFIED".equals(c.getEvidenceStatus()) ? "VERIFIED" : "UNVERIFIED")
                             .documentIds(List.of(c.getDocumentId()))
                             .derivation("EXTRACTED")
                             .runId(savedRun.getId())

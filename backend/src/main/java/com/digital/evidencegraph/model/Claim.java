@@ -67,6 +67,9 @@ public class Claim {
 
     @Builder.Default
     private List<String> evidenceFragmentIds = new java.util.ArrayList<>();
+    /** Whether the source text for this claim was verified against a persisted fragment. */
+    @Builder.Default
+    private String evidenceStatus = "UNVERIFIED"; // VERIFIED | UNVERIFIED
     private String extractionMethod;
     private String speaker;
     private String location;

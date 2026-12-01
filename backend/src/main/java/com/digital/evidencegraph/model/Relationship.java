@@ -46,6 +46,12 @@ public class Relationship {
     private List<String> supportingClaimIds = new ArrayList<>();
 
     @Builder.Default
+    private List<String> evidenceFragmentIds = new ArrayList<>();
+
+    @Builder.Default
+    private String evidenceStatus = "UNVERIFIED"; // VERIFIED | UNVERIFIED | INFERRED | CONTRADICTED
+
+    @Builder.Default
     private List<String> documentIds = new ArrayList<>();
 
     @Builder.Default

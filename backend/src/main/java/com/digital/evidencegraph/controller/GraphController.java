@@ -32,6 +32,8 @@ public class GraphController {
     private final RelationshipRepository relRepo;
     private final ConflictRepository conflictRepo;
     private final ProjectRepository projectRepo;
+    private final EvidenceRepository evidenceRepo;
+    private final EvidenceFragmentRepository evidenceFragmentRepo;
 
     @Data
     @Builder
@@ -57,6 +59,10 @@ public class GraphController {
         private String label;
         private double weight;
         private double confidence;
+        private String evidenceStatus;
+        private List<String> supportingClaimIds;
+        private List<String> evidenceFragmentIds;
+        private List<String> sourceDocumentIds;
     }
 
     @Data
@@ -139,18 +145,83 @@ public class GraphController {
                     .build());
         }
 
-        // 3. Edges
+        // Only emit relationship edges that resolve to real project entities and claims.
+        // Each edge carries the evidence chain needed by a reviewer to inspect its source.
+        Map<String, Entity> entitiesById = new HashMap<>();
+        for (Entity entity : entities) {
+            if (entity.getId() != null) entitiesById.put(entity.getId(), entity);
+        }
+        Map<String, Claim> claimsById = new HashMap<>();
+        for (Claim claim : claims) {
+            if (claim.getId() != null) claimsById.put(claim.getId(), claim);
+        }
+        Set<String> contradictedClaimIds = new HashSet<>();
+        for (Conflict conflict : conflicts) {
+            if (conflict.getClaimAId() != null) contradictedClaimIds.add(conflict.getClaimAId());
+            if (conflict.getClaimBId() != null) contradictedClaimIds.add(conflict.getClaimBId());
+        }
+
+        // 3. Evidence-backed edges
         for (Relationship r : relationships) {
-            if (r.getFrom() != null && r.getTo() != null) {
-                edges.add(GraphEdgePayload.builder()
-                        .id(r.getId() != null ? r.getId() : UUID.randomUUID().toString())
-                        .from("ent_" + r.getFrom().getId())
-                        .to("ent_" + r.getTo().getId())
-                        .label(r.getType())
-                        .weight(r.getWeight())
-                        .confidence(r.getConfidence())
-                        .build());
+            if (r.getFrom() == null || r.getTo() == null
+                    || !"ENTITY".equals(r.getFrom().getKind()) || !"ENTITY".equals(r.getTo().getKind())
+                    || !entitiesById.containsKey(r.getFrom().getId()) || !entitiesById.containsKey(r.getTo().getId())) continue;
+
+            List<String> supportingClaims = new ArrayList<>();
+            LinkedHashSet<String> evidenceFragmentIds = new LinkedHashSet<>();
+            LinkedHashSet<String> sourceDocumentIds = new LinkedHashSet<>();
+            boolean hasVerifiedEvidence = false;
+            boolean contradicted = false;
+            List<String> candidateClaimIds = r.getSupportingClaimIds() != null ? r.getSupportingClaimIds() : List.of();
+            for (String claimId : candidateClaimIds) {
+                Claim claim = claimsById.get(claimId);
+                if (claim == null || !Objects.equals(claim.getSubjectId(), r.getFrom().getId())
+                        || !Objects.equals(claim.getObjectId(), r.getTo().getId())
+                        || !Objects.equals(claim.getPredicate(), r.getType())) continue;
+                supportingClaims.add(claimId);
+                if (claim.getDocumentId() != null) sourceDocumentIds.add(claim.getDocumentId());
+                contradicted |= contradictedClaimIds.contains(claimId);
+
+                if (!"VERIFIED".equals(claim.getEvidenceStatus()) || claim.getSpan() == null) continue;
+                List<String> claimFragmentIds = claim.getEvidenceFragmentIds() != null ? claim.getEvidenceFragmentIds() : List.of();
+                for (Evidence evidence : evidenceRepo.findByClaimId(claimId)) {
+                    String fragmentId = evidence.getEvidenceFragmentId();
+                    if (!"SUPPORTS".equals(evidence.getKind()) || fragmentId == null
+                            || !Objects.equals(evidence.getProjectId(), projectId)
+                            || !Objects.equals(evidence.getDocumentId(), claim.getDocumentId())
+                            || !Objects.equals(evidence.getChunkId(), claim.getChunkId())
+                            || !claimFragmentIds.contains(fragmentId)) continue;
+                    EvidenceFragment fragment = evidenceFragmentRepo.findById(fragmentId).orElse(null);
+                    if (fragment == null || !Objects.equals(fragment.getProjectId(), projectId)
+                            || !Objects.equals(fragment.getDocumentId(), claim.getDocumentId())
+                            || !Objects.equals(fragment.getChunkId(), claim.getChunkId())
+                            || fragment.getCharStart() < 0 || fragment.getCharEnd() <= fragment.getCharStart()
+                            || claim.getSpan().getStart() != fragment.getCharStart()
+                            || claim.getSpan().getEnd() != fragment.getCharEnd()
+                            || !Objects.equals(fragment.getText(), evidence.getExcerpt())
+                            || !Objects.equals(fragment.getText(), claim.getText())) continue;
+                    evidenceFragmentIds.add(fragmentId);
+                    hasVerifiedEvidence = true;
+                }
             }
+            // A relationship without a matching, persisted claim is not a graph edge.
+            if (supportingClaims.isEmpty()) continue;
+
+            String evidenceStatus = contradicted ? "CONTRADICTED"
+                    : "INFERRED".equals(r.getDerivation()) ? "INFERRED"
+                    : hasVerifiedEvidence ? "VERIFIED" : "UNVERIFIED";
+            edges.add(GraphEdgePayload.builder()
+                    .id(r.getId() != null ? r.getId() : UUID.randomUUID().toString())
+                    .from("ent_" + r.getFrom().getId())
+                    .to("ent_" + r.getTo().getId())
+                    .label(r.getType())
+                    .weight(r.getWeight())
+                    .confidence(r.getConfidence())
+                    .evidenceStatus(evidenceStatus)
+                    .supportingClaimIds(supportingClaims)
+                    .evidenceFragmentIds(new ArrayList<>(evidenceFragmentIds))
+                    .sourceDocumentIds(new ArrayList<>(sourceDocumentIds))
+                    .build());
         }
 
         Map<String, Object> summary = Map.of(

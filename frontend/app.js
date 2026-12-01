@@ -255,7 +255,7 @@ async function fetchProjectsForDashboard() {
         <div class="project-card-desc">${escapeHtml(p.description || "Forensic evidence project")}</div>
         <div class="project-chips">
           <span class="chip">📄 ${docs} docs</span>
-          <span class="chip">🔵 ${entities} entities</span>
+          <span class="chip">📦 ${entities} entities</span>
           <span class="chip">🔗 ${claims} claims</span>
           ${conflicts > 0 ? `<span class="chip chip-conflict">⚠️ ${conflicts} contradictions</span>` : `<span class="chip" style="color: #10b981;">✓ 0 conflicts</span>`}
         </div>
@@ -468,7 +468,11 @@ async function loadEvidenceGraph(projectId) {
       allEdges.push({
         from: e.from,
         to: e.to,
-        label: e.label || "Related"
+        label: `${e.label || "Related"} · ${e.evidenceStatus || "UNVERIFIED"}`,
+        evidenceStatus: e.evidenceStatus || "UNVERIFIED",
+        supportingClaimIds: e.supportingClaimIds || [],
+        evidenceFragmentIds: e.evidenceFragmentIds || [],
+        sourceDocumentIds: e.sourceDocumentIds || []
       });
     });
 
@@ -573,8 +577,9 @@ function renderGraph() {
     ctx.beginPath();
     ctx.moveTo(source.x, source.y);
     ctx.lineTo(target.x, target.y);
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 1.0;
+    const edgeColors = { VERIFIED: "#16a34a", UNVERIFIED: "#d97706", INFERRED: "#0284c7", CONTRADICTED: "#dc2626" };
+    ctx.strokeStyle = edgeColors[edge.evidenceStatus] || "#cbd5e1";
+    ctx.lineWidth = edge.evidenceStatus ? 1.8 : 1.0;
     ctx.stroke();
 
     // Subtle edge label (e.g. HasSubject, HasObject)
@@ -876,6 +881,9 @@ function selectNode(node) {
       <div class="inspector-row"><span class="inspector-key">Polarity:</span><span class="inspector-val">${c.polarity || "POSITIVE"}</span></div>
       <div class="inspector-row"><span class="inspector-key">Confidence:</span><span class="inspector-val">${((c.confidence || 0.9) * 100).toFixed(0)}%</span></div>
       <div class="inspector-row"><span class="inspector-key">Time:</span><span class="inspector-val">${c.time && c.time.start ? c.time.start : "Unspecified"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Evidence:</span><span class="inspector-val">${c.evidenceStatus || "UNVERIFIED"}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Source:</span><span class="inspector-val">${c.documentId || "Unavailable"}${c.chunkId ? ` · ${c.chunkId}` : ""}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Fragments:</span><span class="inspector-val">${(c.evidenceFragmentIds || []).join(", ") || "None verified"}</span></div>
     `;
     document.getElementById("inspectorActions").innerHTML = ``;
   } else {
