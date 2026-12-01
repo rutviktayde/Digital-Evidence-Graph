@@ -17,6 +17,13 @@ public interface Repositories {
         boolean existsByEmailIgnoreCase(String email);
     }
 
+    // ---- New EvidenceFragment repository ----
+    @Repository
+    interface EvidenceFragmentRepository extends MongoRepository<EvidenceFragment, String> {
+        java.util.Optional<EvidenceFragment> findByProjectIdAndRunIdAndDocumentIdAndChunkIdAndCharStartAndCharEnd(String projectId, String runId, String documentId, String chunkId, int charStart, int charEnd);
+        long countByRunId(String runId);
+    }
+
     @Repository
     interface ProjectRepository extends MongoRepository<Project, String> {
         List<Project> findByUserIdAndDeletedAtIsNull(String userId);
@@ -70,6 +77,7 @@ public interface Repositories {
     interface RelationshipRepository extends MongoRepository<Relationship, String> {
         List<Relationship> findByProjectId(String projectId);
         void deleteByProjectId(String projectId);
+        void deleteByProjectIdAndRunId(String projectId, String runId);
     }
 
     @Repository

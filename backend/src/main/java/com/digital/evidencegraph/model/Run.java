@@ -72,5 +72,7 @@ public class Run {
         private int claims = 0;
         @Builder.Default
         private int conflicts = 0;
+        @Builder.Default
+        private long evidenceFragments = 0;
     }
 }

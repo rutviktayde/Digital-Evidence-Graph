@@ -48,6 +48,7 @@ public class Chunk {
         private int page = 1;
         @Builder.Default
         private int paragraph = 1;
+        private String subPart;
         private List<Integer> bbox; // [x1, y1, x2, y2]
     }
 }

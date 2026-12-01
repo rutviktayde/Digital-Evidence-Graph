@@ -121,29 +121,39 @@ def extract_from_chunk_ollama(chunk_text: str, model: Optional[str] = None) -> D
 
     latency_ms = int((time.time() - t0) * 1000)
 
+    # Determine whether Ollama succeeded in returning a valid JSON dict without parse errors
+    ollama_success = parsed_json is not None and isinstance(parsed_json, dict) and not parse_error
     # If Ollama response was missing or malformed, run deterministic heuristic extractor
-    if not parsed_json or not isinstance(parsed_json, dict):
+    if not ollama_success:
         print(f"[Ollama Notice] {parse_error or 'No response'}. Using NLP extraction fallback.")
         parsed_json = heuristic_extract(chunk_text)
-        if not raw_output:
-            raw_output = json.dumps(parsed_json)
+        # Do NOT fabricate raw output – keep raw_output as empty string if no Ollama response
+
+
 
     # Post-process: verify and ground spans
     verified_entities = []
-    for ent in parsed_json.get("entities", []):
-        name = ent.get("name", "").strip()
-        if not name:
-            continue
-        span = verify_and_locate_span(chunk_text, name)
-        ent["span"] = span if span else {"start": 0, "end": len(name)}
-        verified_entities.append(ent)
-
     verified_claims = []
-    for cl in parsed_json.get("claims", []):
-        span_text = cl.get("exact_span", "") or cl.get("subject", "")
-        span = verify_and_locate_span(chunk_text, span_text)
-        cl["span"] = span if span else {"start": 0, "end": min(len(span_text), len(chunk_text))}
-        verified_claims.append(cl)
+    if ollama_success:
+        for ent in parsed_json.get("entities", []):
+            name = ent.get("name", "")
+            if not name:
+                continue
+            span = verify_and_locate_span(chunk_text, name)
+            ent["span"] = span
+            verified_entities.append(ent)
+        for cl in parsed_json.get("claims", []):
+            span_text = cl.get("exact_span", "")
+            span = verify_and_locate_span(chunk_text, span_text) if span_text else None
+            cl["span"] = span
+            verified_claims.append(cl)
+    else:
+        for ent in parsed_json.get("entities", []):
+            ent["span"] = None
+            verified_entities.append(ent)
+        for cl in parsed_json.get("claims", []):
+            cl["span"] = None
+            verified_claims.append(cl)
 
     print(f"[Extraction Complete] {len(verified_entities)} entities, {len(verified_claims)} claims in {latency_ms}ms")
 
@@ -155,8 +165,9 @@ def extract_from_chunk_ollama(chunk_text: str, model: Optional[str] = None) -> D
         "trace": {
             "promptVersion": "v1.2",
             "model": target_model,
+            "extractionMethod": "OLLAMA" if ollama_success else "HEURISTIC",
             "rawOutput": raw_output[:2000],
-            "parsed": True,
+            "parsed": bool(ollama_success),
             "parseError": parse_error,
             "latencyMs": latency_ms
         }

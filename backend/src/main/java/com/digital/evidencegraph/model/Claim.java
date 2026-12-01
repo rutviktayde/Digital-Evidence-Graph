@@ -9,6 +9,7 @@ import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.Map;
+import java.util.List;
 
 @Data
 @Builder
@@ -60,6 +61,19 @@ public class Claim {
 
     @Builder.Default
     private boolean locked = false;
+
+
+
+
+    @Builder.Default
+    private List<String> evidenceFragmentIds = new java.util.ArrayList<>();
+    private String extractionMethod;
+    private String speaker;
+    private String location;
+    private String modality;
+    private String observationType;
+    @Builder.Default
+    private String humanReviewStatus = "PENDING";
 
     @Data
     @Builder

@@ -37,6 +37,8 @@ public class Evidence {
     private String excerpt;
 
     private String runId;
+    private String evidenceFragmentId;
+
 
     @Builder.Default
     private String origin = "AI"; // AI | MANUAL

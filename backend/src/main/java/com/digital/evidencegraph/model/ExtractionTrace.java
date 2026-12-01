@@ -22,6 +22,8 @@ public class ExtractionTrace {
 
     private String runId;
 
+    private String extractionMethod;
+
     private String documentId;
 
     private String chunkId;

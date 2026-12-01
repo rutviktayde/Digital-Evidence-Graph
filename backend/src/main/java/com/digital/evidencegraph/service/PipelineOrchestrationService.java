@@ -14,6 +14,7 @@ import org.springframework.data.mongodb.gridfs.GridFsResource;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import java.util.Base64;
 
 import java.io.InputStream;
 import java.time.Instant;
@@ -35,6 +36,8 @@ public class PipelineOrchestrationService {
     private final ConflictRepository conflictRepo;
     private final RunRepository runRepo;
     private final ExtractionTraceRepository traceRepo;
+    private final EvidenceFragmentRepository evidenceFragmentRepo;
+    private final EvidenceFragmentService evidenceFragmentService;
 
     private final GridFsStorageService gridFsStorageService;
     private final ConflictDetector conflictDetector;
@@ -54,6 +57,8 @@ public class PipelineOrchestrationService {
         Project project = projectRepo.findById(projectId)
                 .orElseThrow(() -> new IllegalArgumentException("Project not found: " + projectId));
 
+        // Capture original status for failure restoration
+        String originalStatus = project.getStatus();
         project.setStatus("PROCESSING");
         projectRepo.save(project);
 
@@ -134,18 +139,12 @@ public class PipelineOrchestrationService {
                 Map<Integer, String> seqToChunkId = new HashMap<>();
 
                 for (Map<String, Object> rc : rawChunks) {
-                    int seq = (int) rc.get("seq");
-                    Chunk chunk = Chunk.builder()
-                            .projectId(projectId)
-                            .documentId(doc.getId())
-                            .seq(seq)
-                            .kind((String) rc.getOrDefault("kind", "PARAGRAPH"))
-                            .text((String) rc.get("text"))
-                            .charCount((int) rc.getOrDefault("charCount", 0))
-                            .build();
-
+                    Chunk chunk = convertRawChunk(rc, projectId, doc.getId());
+                    if (chunk == null) {
+                        continue;
+                    }
                     Chunk savedChunk = chunkRepo.save(chunk);
-                    seqToChunkId.put(seq, savedChunk.getId());
+                    seqToChunkId.put(chunk.getSeq(), savedChunk.getId());
                     chunksCount++;
                 }
 
@@ -154,8 +153,11 @@ public class PipelineOrchestrationService {
                 List<Map<String, Object>> extractions = (List<Map<String, Object>>) extractionResult.get("extractions");
                 if (extractions != null) {
                     for (Map<String, Object> ext : extractions) {
-                        int chunkSeq = (int) ext.get("seq");
+                        int chunkSeq = ext.get("seq") instanceof Number ? ((Number) ext.get("seq")).intValue() : -1;
                         String chunkId = seqToChunkId.get(chunkSeq);
+                        if (chunkId == null) {
+                            continue;
+                        }
 
                         // Entities
                         @SuppressWarnings("unchecked")
@@ -248,7 +250,69 @@ public class PipelineOrchestrationService {
                                 claimsCount++;
                                 sqlMirrorService.syncClaim(savedClaim);
 
-                                // Save Evidence
+                                Integer charStart = null;
+                                Integer charEnd = null;
+
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> span = (Map<String, Object>) rc.get("span");
+
+                                if (span != null && exactSpan != null && !exactSpan.isBlank()) {
+                                    Object startObj = span.get("start");
+                                    Object endObj = span.get("end");
+
+                                    if (startObj instanceof Number && endObj instanceof Number) {
+                                        int start = ((Number) startObj).intValue();
+                                        int end = ((Number) endObj).intValue();
+
+                                        String rawChunkText = null;
+
+                                        for (Map<String, Object> rawChunk : rawChunks) {
+                                            if (rawChunk.get("seq") instanceof Number
+                                                    && ((Number) rawChunk.get("seq")).intValue() == chunkSeq) {
+                                                rawChunkText = (String) rawChunk.get("text");
+                                                break;
+                                            }
+                                        }
+
+                                        if (rawChunkText != null
+                                                && start >= 0
+                                                && end > start
+                                                && end <= rawChunkText.length()) {
+
+                                            String extracted = rawChunkText.substring(start, end);
+
+                                            if (exactSpan.equals(extracted)) {
+                                                charStart = start;
+                                                charEnd = end;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Create or retrieve EvidenceFragment only when source text
+                                // and its offsets have both been verified.
+                                EvidenceFragment fragment = null;
+                                String fragmentId = null;
+
+                                if (charStart != null && charEnd != null) {
+                                    fragment = evidenceFragmentService.createOrGetFragment(
+                                            projectId,
+                                            savedRun.getId(),
+                                            doc.getId(),
+                                            chunkId,
+                                            charStart,
+                                            charEnd,
+                                            exactSpan,
+                                            "", // locationInfo placeholder
+                                            doc.getSha256() != null ? doc.getSha256() : ""
+                                    );
+
+                                    if (fragment != null) {
+                                        fragmentId = fragment.getId();
+                                    }
+                                }
+
+                                // Save Evidence with fragment ID if available
                                 Evidence ev = Evidence.builder()
                                         .projectId(projectId)
                                         .claimId(savedClaim.getId())
@@ -258,8 +322,15 @@ public class PipelineOrchestrationService {
                                         .score(0.9)
                                         .excerpt(exactSpan)
                                         .runId(savedRun.getId())
+                                        .evidenceFragmentId(fragmentId)
                                         .build();
                                 evidenceRepo.save(ev);
+
+                                // Update Claim with fragment ID list when present
+                                if (fragmentId != null) {
+                                    savedClaim.getEvidenceFragmentIds().add(fragmentId);
+                                    claimRepo.save(savedClaim);
+                                }
                             }
                         }
 
@@ -267,13 +338,16 @@ public class PipelineOrchestrationService {
                         @SuppressWarnings("unchecked")
                         Map<String, Object> rawTrace = (Map<String, Object>) ext.get("trace");
                         if (rawTrace != null) {
+                            String extMethod = rawTrace.get("extractionMethod") instanceof String em && !em.isBlank() ? em : "UNKNOWN";
+                            boolean parsed = Boolean.TRUE.equals(rawTrace.get("parsed"));
                             ExtractionTrace trace = ExtractionTrace.builder()
                                     .runId(savedRun.getId())
                                     .documentId(doc.getId())
                                     .chunkId(chunkId)
+                                    .extractionMethod(extMethod)
                                     .promptVersion((String) rawTrace.getOrDefault("promptVersion", "v1.0"))
                                     .rawOutput((String) rawTrace.get("rawOutput"))
-                                    .parsed((boolean) rawTrace.getOrDefault("parsed", true))
+                                    .parsed(parsed)
                                     .parseError((String) rawTrace.get("parseError"))
                                     .latencyMs(rawTrace.get("latencyMs") instanceof Number n ? n.longValue() : 0L)
                                     .createdAt(Instant.now())
@@ -298,8 +372,11 @@ public class PipelineOrchestrationService {
             }
 
             // 6. Build & Persist Graph Relationships
-            relRepo.deleteByProjectId(projectId);
-            for (Claim c : allClaims) {
+            relRepo.deleteByProjectIdAndRunId(projectId, savedRun.getId());
+            List<Claim> currentRunClaims = allClaims.stream()
+                    .filter(c -> Objects.equals(c.getRunId(), savedRun.getId()))
+                    .toList();
+            for (Claim c : currentRunClaims) {
                 if (c.getSubjectId() != null && c.getObjectId() != null) {
                     Relationship rel = Relationship.builder()
                             .projectId(projectId)
@@ -314,7 +391,6 @@ public class PipelineOrchestrationService {
                             .derivation("EXTRACTED")
                             .runId(savedRun.getId())
                             .build();
-
                     relRepo.save(rel);
                     sqlMirrorService.syncRelationship(rel);
                 }
@@ -350,6 +426,7 @@ public class PipelineOrchestrationService {
                     .entities(newEntitiesCount)
                     .claims(claimsCount)
                     .conflicts(detectedConflicts.size())
+                    .evidenceFragments(evidenceFragmentRepo.countByRunId(savedRun.getId()))
                     .build());
             return runRepo.save(savedRun);
 
@@ -358,13 +435,14 @@ public class PipelineOrchestrationService {
             savedRun.setStatus("FAILED");
             savedRun.setError(ex.getMessage());
             savedRun.setFinishedAt(Instant.now());
-            project.setStatus("ACTIVE");
+            // Restore original project status
+            project.setStatus(originalStatus);
             projectRepo.save(project);
             return runRepo.save(savedRun);
         }
     }
 
-    private Map<String, Object> callExtractionService(String filename, byte[] fileBytes, String mime) {
+    protected Map<String, Object> callExtractionService(String filename, byte[] fileBytes, String mime) {
         try {
             // --------------------------------------------------------------------- //
             // 1️⃣  Build RestTemplate with explicit time‑outs (15 s connect, 120 s read)
@@ -422,7 +500,83 @@ public class PipelineOrchestrationService {
         }
     }
 
-    private Map<String, Object> runEmbeddedFallback(String filename, byte[] fileBytes) {
+    public Chunk convertRawChunk(Map<String, Object> rc, String projectId, String documentId) {
+        if (rc == null) {
+            return null;
+        }
+        Object seqObj = rc.get("seq");
+        if (!(seqObj instanceof Number)) {
+            log.warn("Chunk missing or non-numeric sequence number, skipping chunk for document {}", documentId);
+            return null;
+        }
+        Number seqNum = (Number) seqObj;
+        double dVal = seqNum.doubleValue();
+        if (dVal <= 0 || Math.floor(dVal) != dVal || Double.isInfinite(dVal) || Double.isNaN(dVal)) {
+            log.warn("Chunk sequence number must be a positive integer, skipping chunk for document {}: {}", documentId, seqObj);
+            return null;
+        }
+        int seq = (int) dVal;
+
+        // Extract location information with safe defaults and validation
+        Map<String, Object> locMap = rc.get("location") instanceof Map ? (Map<String, Object>) rc.get("location") : Collections.emptyMap();
+        int page = 1;
+        if (locMap.get("page") instanceof Number) {
+            int p = ((Number) locMap.get("page")).intValue();
+            if (p > 0) page = p;
+        }
+        int paragraph = 1;
+        if (locMap.get("paragraph") instanceof Number) {
+            int pg = ((Number) locMap.get("paragraph")).intValue();
+            if (pg > 0) paragraph = pg;
+        }
+        String subPart = locMap.get("subPart") instanceof String ? (String) locMap.get("subPart") : null;
+
+        // Bounding-box validation: must be a list of exactly four numbers
+        List<Integer> bbox = null;
+        Object bboxObj = locMap.get("bbox");
+        if (bboxObj instanceof List) {
+            List<?> rawBbox = (List<?>) bboxObj;
+            if (rawBbox.size() == 4) {
+                List<Integer> converted = new ArrayList<>();
+                boolean allNumbers = true;
+                for (Object v : rawBbox) {
+                    if (v instanceof Number) {
+                        converted.add(((Number) v).intValue());
+                    } else {
+                        allNumbers = false;
+                        break;
+                    }
+                }
+                if (allNumbers) {
+                    bbox = converted;
+                }
+            }
+        }
+        Chunk.ChunkLocation location = Chunk.ChunkLocation.builder()
+                .page(page)
+                .paragraph(paragraph)
+                .subPart(subPart)
+                .bbox(bbox)
+                .build();
+
+        int charCount = 0;
+        Object ccObj = rc.get("charCount");
+        if (ccObj instanceof Number) {
+            charCount = ((Number) ccObj).intValue();
+        }
+
+        return Chunk.builder()
+                .projectId(projectId)
+                .documentId(documentId)
+                .seq(seq)
+                .kind(rc.getOrDefault("kind", "PARAGRAPH") instanceof String ? (String) rc.getOrDefault("kind", "PARAGRAPH") : "PARAGRAPH")
+                .text(rc.get("text") instanceof String ? (String) rc.get("text") : "")
+                .charCount(charCount)
+                .location(location)
+                .build();
+    }
+
+    public Map<String, Object> runEmbeddedFallback(String filename, byte[] fileBytes) {
         String text = new String(fileBytes);
         Map<String, Object> chunk = Map.of(
                 "seq", 1,
@@ -435,7 +589,7 @@ public class PipelineOrchestrationService {
                 "filename", filename,
                 "format", "TXT",
                 "pageCount", 1,
-                "meta", Map.of("fallback", true),
+                "meta", Map.of("fallback", true, "extractionMethod", "EMBEDDED_FALLBACK"),
                 "chunks", List.of(chunk),
                 "extractions", List.of(Map.of(
                         "seq", 1,
@@ -443,7 +597,7 @@ public class PipelineOrchestrationService {
                         "claims", Collections.emptyList(),
                         "events", Collections.emptyList(),
                         "citations", Collections.emptyList(),
-                        "trace", Map.of("parsed", true, "latencyMs", 10)
+                        "trace", Map.of("parsed", false, "latencyMs", 10, "extractionMethod", "EMBEDDED_FALLBACK")
                 ))
         );
     }
