@@ -9,9 +9,26 @@ import java.util.*;
 @Component
 public class FunctionalPredicateConflictRule implements ConflictRule {
 
-    private static final Set<String> FUNCTIONAL_PREDICATES = Set.of(
-            "CEO_OF", "CHIEF_EXECUTIVE", "FOUNDED_ON", "BORN_ON", "BORN_IN",
-            "DIED_ON", "ACQUIRED_BY", "LAUNCH_DATE", "HEADQUARTERED_IN"
+    private static final Map<String, String> FUNCTIONAL_PREDICATE_CANONICAL = Map.ofEntries(
+            Map.entry("CEO_OF", "CEO_OF"),
+            Map.entry("IS_CEO_OF", "CEO_OF"),
+            Map.entry("CHIEF_EXECUTIVE", "CEO_OF"),
+            Map.entry("CHIEF_EXECUTIVE_OF", "CEO_OF"),
+            Map.entry("FOUNDED_ON", "FOUNDED_ON"),
+            Map.entry("FOUNDED_IN", "FOUNDED_ON"),
+            Map.entry("BORN_ON", "BORN_ON"),
+            Map.entry("DATE_OF_BIRTH", "BORN_ON"),
+            Map.entry("BORN_IN", "BORN_IN"),
+            Map.entry("DIED_ON", "DIED_ON"),
+            Map.entry("ACQUIRED_BY", "ACQUIRED_BY"),
+            Map.entry("PURCHASED_BY", "ACQUIRED_BY"),
+            Map.entry("LAUNCH_DATE", "LAUNCH_DATE"),
+            Map.entry("SCHEDULED_FOR", "LAUNCH_DATE"),
+            Map.entry("LAUNCHED_ON", "LAUNCH_DATE"),
+            Map.entry("HEADQUARTERED_IN", "HEADQUARTERED_IN"),
+            Map.entry("BASED_IN", "HEADQUARTERED_IN"),
+            Map.entry("PURCHASE_PRICE", "PURCHASE_PRICE"),
+            Map.entry("VALUATION", "VALUATION")
     );
 
     @Override
@@ -21,7 +38,7 @@ public class FunctionalPredicateConflictRule implements ConflictRule {
 
     @Override
     public String getDescription() {
-        return "Identifies contradictions where a single-valued relationship (e.g. CEO, Founding Date) is assigned conflicting values.";
+        return "Identifies contradictions where a single-valued relationship (e.g. CEO, Founding Date, Launch Date, Headquarters) is assigned conflicting values.";
     }
 
     @Override
@@ -30,24 +47,34 @@ public class FunctionalPredicateConflictRule implements ConflictRule {
             return Optional.empty();
         }
 
-        // Must share same subject and functional predicate
         if (claimA.getSubjectId() == null || !claimA.getSubjectId().equals(claimB.getSubjectId())) {
             return Optional.empty();
         }
 
-        String predA = claimA.getPredicate() != null ? claimA.getPredicate().toUpperCase() : "";
-        String predB = claimB.getPredicate() != null ? claimB.getPredicate().toUpperCase() : "";
+        String rawPredA = claimA.getPredicate() != null ? claimA.getPredicate().trim().toUpperCase().replace(' ', '_') : "";
+        String rawPredB = claimB.getPredicate() != null ? claimB.getPredicate().trim().toUpperCase().replace(' ', '_') : "";
 
-        if (!predA.equals(predB) || !FUNCTIONAL_PREDICATES.contains(predA)) {
+        String predA = FUNCTIONAL_PREDICATE_CANONICAL.get(rawPredA);
+        String predB = FUNCTIONAL_PREDICATE_CANONICAL.get(rawPredB);
+
+        if (predA == null || !predA.equals(predB)) {
             return Optional.empty();
         }
 
-        // Check if object entity or value differs
+        // Ignore negated claims here (handled by PolarityConflictRule)
+        if ("NEGATIVE".equalsIgnoreCase(claimA.getPolarity()) || "NEGATIVE".equalsIgnoreCase(claimB.getPolarity())) {
+            return Optional.empty();
+        }
+
         boolean objectsDiffer = false;
         if (claimA.getObjectId() != null && claimB.getObjectId() != null) {
             objectsDiffer = !claimA.getObjectId().equalsIgnoreCase(claimB.getObjectId());
-        } else if (claimA.getText() != null && claimB.getText() != null) {
-            objectsDiffer = !claimA.getText().trim().equalsIgnoreCase(claimB.getText().trim());
+        } else {
+            String valA = extractComparableValue(claimA);
+            String valB = extractComparableValue(claimB);
+            if (valA != null && valB != null) {
+                objectsDiffer = !valA.equalsIgnoreCase(valB);
+            }
         }
 
         if (objectsDiffer) {
@@ -63,11 +90,30 @@ public class FunctionalPredicateConflictRule implements ConflictRule {
                     .ruleId(getRuleId())
                     .severity("HIGH")
                     .explanation(String.format("Single-valued predicate '%s' has conflicting assertions: '%s' vs '%s'",
-                            predA, claimA.getText(), claimB.getText()))
+                            predA, safeSnippet(claimA.getText()), safeSnippet(claimB.getText())))
                     .status("OPEN")
                     .build());
         }
 
         return Optional.empty();
+    }
+
+    private String extractComparableValue(Claim claim) {
+        if (claim.getObjectId() != null && !claim.getObjectId().isBlank()) {
+            return claim.getObjectId().trim();
+        }
+        if (claim.getObjectValue() != null && claim.getObjectValue().get("raw") != null) {
+            String raw = String.valueOf(claim.getObjectValue().get("raw")).trim();
+            if (!raw.isEmpty()) return raw;
+        }
+        if (claim.getTime() != null && claim.getTime().getStart() != null && !claim.getTime().getStart().isBlank()) {
+            return claim.getTime().getStart().trim();
+        }
+        return claim.getText() != null ? claim.getText().trim() : null;
+    }
+
+    private String safeSnippet(String text) {
+        if (text == null) return "";
+        return text.length() > 120 ? text.substring(0, 117) + "..." : text;
     }
 }

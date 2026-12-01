@@ -26,7 +26,7 @@ def test_full_pipeline():
     print(f"Chunker OK: Created {len(chunks)} chunks.")
 
     print("--- 3. Testing Span Verifier ---")
-    span = verify_and_locate_span(sample_text, "Acme Corporation")
+    span = verify_and_locate_span(sample_text, "Project Titan")
     assert span is not None
     assert span["start"] >= 0
     print(f"Span Verifier OK: Located span {span}")

@@ -208,7 +208,18 @@
             <div class="section-title">Evidence graph</div>
           </div>
           <div class="graph-heading-tools">
-            <div class="section-subtitle">Click a node to inspect its evidence source.</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+              <input type="text" id="graphSearchInput" class="form-ctrl" placeholder="Filter nodes..." style="width: 170px; padding: 0.3rem 0.6rem; font-size: 0.78rem;" oninput="applyGraphFilters()">
+              <label style="font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                <input type="checkbox" id="filterDocs" checked onchange="applyGraphFilters()"> Docs
+              </label>
+              <label style="font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                <input type="checkbox" id="filterClaims" checked onchange="applyGraphFilters()"> Claims
+              </label>
+              <label style="font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                <input type="checkbox" id="filterEntities" checked onchange="applyGraphFilters()"> Entities
+              </label>
+            </div>
             <div class="graph-legend" aria-label="Relationship evidence status">
               <span class="legend-item"><i class="legend-dot verified"></i>Verified</span>
               <span class="legend-item"><i class="legend-dot unverified"></i>Unverified</span>
@@ -318,6 +329,7 @@
             </thead>
             <tbody id="provenanceTableBody"></tbody>
           </table>
+          <div id="provenanceChunksViewer" style="display: none; margin-top: 1.25rem; border-top: 1px solid var(--border-color); padding-top: 1rem;"></div>
         </div>
       </section>
 

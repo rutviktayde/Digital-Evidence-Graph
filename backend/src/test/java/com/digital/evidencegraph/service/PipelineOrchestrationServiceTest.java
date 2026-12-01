@@ -574,4 +574,67 @@ class PipelineOrchestrationServiceTest {
         assertNotNull(updatedProj);
         assertEquals(3, updatedProj.getStats().getClaims(), "Project stats claims count must use allClaims");
     }
+
+    @Test
+    void testRealWorldAliasResolutionAndTemporalNormalization() {
+        mockExtractionResult = Map.of(
+                "pageCount", 4,
+                "meta", Map.of("producer", "Adobe PDF"),
+                "chunks", List.of(Map.of(
+                        "seq", 1,
+                        "text", "Chief Executive John Smith confirmed Acme Corp acquired Nexus Tech on January 15, 2024.",
+                        "kind", "PARAGRAPH",
+                        "location", Map.of("page", 2, "paragraph", 3, "subPart", "1")
+                )),
+                "extractions", List.of(Map.of(
+                        "seq", 1,
+                        "entities", List.of(
+                                Map.of("name", "John Smith", "type", "PERSON", "aliases", List.of("J. Smith")),
+                                Map.of("name", "Acme Corporation", "type", "ORGANIZATION", "aliases", List.of("Acme Corp")),
+                                Map.of("name", "Nexus Tech", "type", "ORGANIZATION", "aliases", List.of())
+                        ),
+                        "claims", List.of(
+                                Map.of(
+                                        "subject", "Acme Corp",
+                                        "predicate", "ACQUIRED",
+                                        "object", "Nexus Tech",
+                                        "date", "January 15, 2024",
+                                        "exact_span", "Acme Corp acquired Nexus Tech on January 15, 2024",
+                                        "confidence", 0.94
+                                ),
+                                Map.of(
+                                        "subject", "Dr. John Smith",
+                                        "predicate", "CEO_OF",
+                                        "object", "Acme Corporation",
+                                        "exact_span", "Chief Executive John Smith confirmed Acme Corp",
+                                        "confidence", 0.88
+                                )
+                        ),
+                        "events", List.of(),
+                        "citations", List.of(),
+                        "trace", Map.of("extractionMethod", "OLLAMA", "parsed", true)
+                ))
+        );
+
+        PipelineOrchestrationService service = createServiceWithMockExtraction();
+        Run run = service.executePipeline("proj-101", "INITIAL", List.of("doc-101"));
+
+        assertEquals("COMPLETED", run.getStatus());
+        assertEquals(2, savedClaims.size());
+
+        Claim acqClaim = savedClaims.get(0);
+        assertNotNull(acqClaim.getSubjectId(), "Alias 'Acme Corp' must resolve to 'Acme Corporation'");
+        assertNotNull(acqClaim.getObjectId(), "Object 'Nexus Tech' must resolve");
+        assertNotNull(acqClaim.getTime());
+        assertEquals("2024-01-15", acqClaim.getTime().getStart(), "Date must normalize to ISO YYYY-MM-DD");
+
+        Claim ceoClaim = savedClaims.get(1);
+        assertNotNull(ceoClaim.getSubjectId(), "Title-prefixed 'Dr. John Smith' must resolve to 'John Smith'");
+        assertNotNull(ceoClaim.getObjectId());
+
+        assertEquals(2, savedRelationships.size(), "Both alias-resolved claims must emit graph relationships");
+        DocumentMetadata updatedDoc = documents.get("doc-101");
+        assertEquals(4, updatedDoc.getPageCount());
+        assertEquals(1, updatedDoc.getStats().getChunkCount());
+    }
 }

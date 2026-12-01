@@ -9,16 +9,15 @@ import com.digital.evidencegraph.repository.Repositories.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.Resource;
 import org.springframework.data.mongodb.gridfs.GridFsResource;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
-import java.util.Base64;
 
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -47,6 +46,48 @@ public class PipelineOrchestrationService {
     @Value("${extraction.service.url:http://localhost:8000}")
     private String extractionServiceUrl;
 
+    @Value("${extraction.service.timeout-ms:600000}")
+    private int extractionTimeoutMs = 600_000;
+
+    private static final Pattern TITLE_PREFIX_PATTERN = Pattern.compile(
+            "^(?:Dr|Mr|Mrs|Ms|Prof|Chief\\s+Executive(?:\\s+Officer)?|Chief\\s+Operating\\s+Officer|" +
+            "Chief\\s+Financial\\s+Officer|CEO|CFO|COO|CTO|President|Vice\\s+President|Director|Chairman|Senator|Judge)\\.?\\s+",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern CORP_SUFFIX_PATTERN = Pattern.compile(
+            "[,\\s]+(?:Incorporated|Inc\\.?|Corporation|Corp\\.?|Limited|Ltd\\.?|LLC|LLP|PLC|GmbH|Co\\.)$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Map<String, String> MONTH_MAP = Map.ofEntries(
+            Map.entry("january", "01"), Map.entry("jan", "01"),
+            Map.entry("february", "02"), Map.entry("feb", "02"),
+            Map.entry("march", "03"), Map.entry("mar", "03"),
+            Map.entry("april", "04"), Map.entry("apr", "04"),
+            Map.entry("may", "05"),
+            Map.entry("june", "06"), Map.entry("jun", "06"),
+            Map.entry("july", "07"), Map.entry("jul", "07"),
+            Map.entry("august", "08"), Map.entry("aug", "08"),
+            Map.entry("september", "09"), Map.entry("sep", "09"), Map.entry("sept", "09"),
+            Map.entry("october", "10"), Map.entry("oct", "10"),
+            Map.entry("november", "11"), Map.entry("nov", "11"),
+            Map.entry("december", "12"), Map.entry("dec", "12")
+    );
+
+    private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b(\\d{4}-\\d{2}-\\d{2})\\b");
+    private static final Pattern MONTH_DAY_YEAR_PATTERN = Pattern.compile(
+            "\\b(January|February|March|April|May|June|July|August|September|October|November|December|" +
+            "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,\\s*|\\s+)(\\d{4})\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DAY_MONTH_YEAR_PATTERN = Pattern.compile(
+            "\\b(\\d{1,2})\\s+(January|February|March|April|May|June|July|August|September|October|November|December|" +
+            "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\.?\\s+(\\d{4})\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern MONTH_YEAR_PATTERN = Pattern.compile(
+            "\\b(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{4})\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SLASH_DATE_PATTERN = Pattern.compile("\\b(\\d{1,2})/(\\d{1,2})/(\\d{4})\\b");
+    private static final Pattern YEAR_ONLY_PATTERN = Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b");
+
     /**
      * Executes the end-to-end evidence graph pipeline.
      * Supports both initial project ingestion and incremental "Research More!" passes.
@@ -57,7 +98,6 @@ public class PipelineOrchestrationService {
         Project project = projectRepo.findById(projectId)
                 .orElseThrow(() -> new IllegalArgumentException("Project not found: " + projectId));
 
-        // Capture original status for failure restoration
         String originalStatus = project.getStatus();
         project.setStatus("PROCESSING");
         projectRepo.save(project);
@@ -73,23 +113,30 @@ public class PipelineOrchestrationService {
         Run savedRun = runRepo.save(run);
 
         try {
+            List<DocumentMetadata> allProjectDocs = docRepo.findByProjectIdAndDeletedAtIsNull(projectId);
+            if (allProjectDocs == null) allProjectDocs = new ArrayList<>();
+
             List<DocumentMetadata> docsToProcess;
             if (documentIds != null && !documentIds.isEmpty()) {
                 docsToProcess = docRepo.findAllById(documentIds);
             } else {
-                docsToProcess = docRepo.findByProjectIdAndDeletedAtIsNull(projectId);
+                docsToProcess = allProjectDocs;
             }
 
             // Build Trie and UnionFind for entity resolution
             List<Entity> existingEntities = entityRepo.findByProjectId(projectId);
+            if (existingEntities == null) existingEntities = new ArrayList<>();
             Trie aliasTrie = new Trie();
             UnionFind<String> dsu = new UnionFind<>();
             Map<String, Entity> entityMap = new HashMap<>();
+            Map<String, Set<String>> entityDocIds = new HashMap<>();
 
             for (Entity e : existingEntities) {
+                if (e.getId() == null) continue;
                 aliasTrie.insert(e.getCanonicalName(), e.getId(), e.getCanonicalName());
                 entityMap.put(e.getId(), e);
                 dsu.add(e.getId());
+                entityDocIds.put(e.getId(), new HashSet<>());
                 if (e.getAliases() != null) {
                     for (String alias : e.getAliases()) {
                         aliasTrie.insert(alias, e.getId(), e.getCanonicalName());
@@ -97,20 +144,45 @@ public class PipelineOrchestrationService {
                 }
             }
 
+            List<Mention> existingMentions = mentionRepo.findByProjectId(projectId);
+            if (existingMentions != null) {
+                for (Mention m : existingMentions) {
+                    if (m.getEntityId() != null && m.getDocumentId() != null) {
+                        entityDocIds.computeIfAbsent(m.getEntityId(), k -> new HashSet<>()).add(m.getDocumentId());
+                    }
+                }
+            }
+
             int chunksCount = 0;
             int newEntitiesCount = 0;
             int claimsCount = 0;
+            Set<Entity> modifiedEntities = new LinkedHashSet<>();
 
             for (DocumentMetadata doc : docsToProcess) {
-                if ("ANALYZED".equals(doc.getStatus()) && !"RESEARCH_MORE".equals(trigger)) {
+                if (doc.getDeletedAt() != null) {
+                    continue;
+                }
+                if ("ANALYZED".equals(doc.getStatus()) && !"RESEARCH_MORE".equals(trigger)
+                        && (documentIds == null || !documentIds.contains(doc.getId()))) {
                     continue;
                 }
 
+                // Clean up previous AI-extracted artifacts for this document so re-runs do not duplicate data
+                if ("ANALYZED".equals(doc.getStatus()) || "FAILED".equals(doc.getStatus()) || "EXTRACTING".equals(doc.getStatus())) {
+                    chunkRepo.deleteByDocumentId(doc.getId());
+                    mentionRepo.deleteByDocumentId(doc.getId());
+                    claimRepo.deleteByDocumentIdAndLockedFalse(doc.getId());
+                    evidenceRepo.deleteByDocumentId(doc.getId());
+                    evidenceFragmentRepo.deleteByDocumentId(doc.getId());
+                }
+
                 doc.setStatus("EXTRACTING");
+                doc.setError(null);
                 docRepo.save(doc);
 
                 // 1. Fetch file from GridFS
-                GridFsResource fileResource = gridFsStorageService.getFile(doc.getFile().getGridfsId());
+                String gridfsId = doc.getFile() != null ? doc.getFile().getGridfsId() : null;
+                GridFsResource fileResource = gridfsId != null ? gridFsStorageService.getFile(gridfsId) : null;
                 if (fileResource == null) {
                     doc.setStatus("FAILED");
                     doc.setError("File not found in GridFS");
@@ -133,10 +205,23 @@ public class PipelineOrchestrationService {
                     continue;
                 }
 
+                if (extractionResult.get("pageCount") instanceof Number pc) {
+                    doc.setPageCount(Math.max(1, pc.intValue()));
+                }
+                if (extractionResult.get("meta") instanceof Map<?, ?> metaMap) {
+                    Map<String, Object> cleanMeta = new HashMap<>();
+                    metaMap.forEach((k, v) -> {
+                        if (k != null) cleanMeta.put(String.valueOf(k), v);
+                    });
+                    doc.setMeta(cleanMeta);
+                }
+
                 // 3. Persist Chunks
                 @SuppressWarnings("unchecked")
                 List<Map<String, Object>> rawChunks = (List<Map<String, Object>>) extractionResult.get("chunks");
                 Map<Integer, String> seqToChunkId = new HashMap<>();
+                Map<Integer, Chunk> seqToChunkObj = new HashMap<>();
+                int docChunkCount = 0;
 
                 for (Map<String, Object> rc : rawChunks) {
                     Chunk chunk = convertRawChunk(rc, projectId, doc.getId());
@@ -145,10 +230,16 @@ public class PipelineOrchestrationService {
                     }
                     Chunk savedChunk = chunkRepo.save(chunk);
                     seqToChunkId.put(chunk.getSeq(), savedChunk.getId());
+                    seqToChunkObj.put(chunk.getSeq(), savedChunk);
                     chunksCount++;
+                    docChunkCount++;
                 }
 
-                // 4. Process Extractions (Entities, Claims, Mentions)
+                // 4. Process Extractions (Entities, Claims, Mentions, Events, Citations)
+                Set<String> docEntityIds = new HashSet<>();
+                int docClaimsCount = 0;
+                Set<String> extractedCitations = new LinkedHashSet<>();
+
                 @SuppressWarnings("unchecked")
                 List<Map<String, Object>> extractions = (List<Map<String, Object>>) extractionResult.get("extractions");
                 if (extractions != null) {
@@ -158,28 +249,51 @@ public class PipelineOrchestrationService {
                         if (chunkId == null) {
                             continue;
                         }
+                        Chunk chunkObj = seqToChunkObj.get(chunkSeq);
 
                         // Entities
                         @SuppressWarnings("unchecked")
                         List<Map<String, Object>> rawEntities = (List<Map<String, Object>>) ext.get("entities");
                         if (rawEntities != null) {
                             for (Map<String, Object> re : rawEntities) {
-                                String name = (String) re.get("name");
-                                String type = (String) re.getOrDefault("type", "OTHER");
+                                String name = re.get("name") instanceof String s ? s.trim() : null;
+                                String type = re.get("type") instanceof String t && !t.isBlank() ? t : "OTHER";
                                 if (name == null || name.isBlank()) continue;
 
-                                Optional<String> matchedId = aliasTrie.searchExact(name);
+                                List<String> extractedAliases = extractStringList(re.get("aliases"));
+
+                                Optional<String> matchedId = resolveEntityId(name, extractedAliases, aliasTrie, entityMap);
                                 Entity entity;
 
                                 if (matchedId.isPresent() && entityMap.containsKey(matchedId.get())) {
                                     entity = entityMap.get(matchedId.get());
-                                    // Update metrics
+                                    if (entity.getMetrics() == null) {
+                                        entity.setMetrics(new Entity.EntityMetrics());
+                                    }
                                     entity.getMetrics().setMentionCount(entity.getMetrics().getMentionCount() + 1);
+                                    entity.getMetrics().setUpdatedAt(Instant.now());
+                                    if (!entity.isLocked()) {
+                                        if ("OTHER".equals(entity.getType()) && !"OTHER".equals(type)) {
+                                            entity.setType(type);
+                                        }
+                                        mergeAliases(entity, name, extractedAliases, aliasTrie);
+                                    }
+                                    entity.setUpdatedAt(Instant.now());
+                                    entity = entityRepo.save(entity);
+                                    entityMap.put(entity.getId(), entity);
+                                    modifiedEntities.add(entity);
                                 } else {
+                                    List<String> initialAliases = new ArrayList<>();
+                                    for (String al : extractedAliases) {
+                                        if (!al.equalsIgnoreCase(name) && initialAliases.stream().noneMatch(a -> a.equalsIgnoreCase(al))) {
+                                            initialAliases.add(al);
+                                        }
+                                    }
                                     entity = Entity.builder()
                                             .projectId(projectId)
                                             .canonicalName(name)
                                             .type(type)
+                                            .aliases(initialAliases)
                                             .origin("AI")
                                             .locked(false)
                                             .metrics(Entity.EntityMetrics.builder()
@@ -196,11 +310,17 @@ public class PipelineOrchestrationService {
 
                                     entity = entityRepo.save(entity);
                                     entityMap.put(entity.getId(), entity);
-                                    aliasTrie.insert(name, entity.getId(), name);
+                                    aliasTrie.insert(name, entity.getId(), entity.getCanonicalName());
+                                    for (String al : initialAliases) {
+                                        aliasTrie.insert(al, entity.getId(), entity.getCanonicalName());
+                                    }
                                     dsu.add(entity.getId());
                                     newEntitiesCount++;
-                                    sqlMirrorService.syncEntity(entity);
+                                    modifiedEntities.add(entity);
                                 }
+
+                                docEntityIds.add(entity.getId());
+                                entityDocIds.computeIfAbsent(entity.getId(), k -> new HashSet<>()).add(doc.getId());
 
                                 // Save Mention
                                 Mention mention = Mention.builder()
@@ -217,31 +337,64 @@ public class PipelineOrchestrationService {
                             }
                         }
 
+                        // Events map for temporal enrichment
+                        @SuppressWarnings("unchecked")
+                        List<Map<String, Object>> rawEvents = (List<Map<String, Object>>) ext.get("events");
+
                         // Claims
                         @SuppressWarnings("unchecked")
                         List<Map<String, Object>> rawClaims = (List<Map<String, Object>>) ext.get("claims");
                         if (rawClaims != null) {
                             for (Map<String, Object> rc : rawClaims) {
-                                String subj = (String) rc.get("subject");
-                                String pred = (String) rc.get("predicate");
-                                String obj = (String) rc.get("object");
-                                String exactSpan = (String) rc.get("exact_span");
+                                String subj = rc.get("subject") instanceof String s ? s.trim() : null;
+                                String pred = rc.get("predicate") instanceof String p ? p.trim() : null;
+                                String obj = rc.get("object") instanceof String o ? o.trim() : null;
+                                String exactSpan = rc.get("exact_span") instanceof String es ? es : null;
 
-                                if (subj == null || pred == null) continue;
+                                if (subj == null || subj.isBlank() || pred == null || pred.isBlank()) continue;
 
-                                Optional<String> subjId = aliasTrie.searchExact(subj);
-                                Optional<String> objId = obj != null ? aliasTrie.searchExact(obj) : Optional.empty();
+                                Optional<String> subjId = resolveEntityId(subj, Collections.emptyList(), aliasTrie, entityMap);
+                                Optional<String> objId = (obj != null && !obj.isBlank())
+                                        ? resolveEntityId(obj, Collections.emptyList(), aliasTrie, entityMap)
+                                        : Optional.empty();
+
+                                double claimConfidence = rc.get("confidence") instanceof Number cn
+                                        ? Math.max(0.05, Math.min(1.0, cn.doubleValue()))
+                                        : 0.9;
+
+                                String claimText = (exactSpan != null && !exactSpan.isBlank())
+                                        ? exactSpan
+                                        : subj + " " + pred + (obj != null ? " " + obj : "");
+
+                                Map<String, Object> objectValue = null;
+                                if (obj != null && !obj.isBlank() && objId.isEmpty()) {
+                                    objectValue = Map.of("raw", obj);
+                                }
+
+                                String rawDate = rc.get("date") instanceof String d && !d.isBlank() ? d.trim() : null;
+                                if (rawDate == null && rc.get("time") instanceof String t && !t.isBlank()) {
+                                    rawDate = t.trim();
+                                }
+                                if (rawDate == null) {
+                                    rawDate = findMatchingEventDate(rawEvents, subj, obj);
+                                }
+                                if (rawDate == null) {
+                                    rawDate = extractFirstDateString(claimText);
+                                }
+                                Claim.ClaimTime claimTime = buildClaimTime(rawDate);
 
                                 Claim claim = Claim.builder()
                                         .projectId(projectId)
                                         .documentId(doc.getId())
                                         .chunkId(chunkId)
-                                        .text(exactSpan != null ? exactSpan : subj + " " + pred + " " + obj)
+                                        .text(claimText)
                                         .subjectId(subjId.filter(entityMap::containsKey).orElse(null))
                                         .predicate(pred)
                                         .objectId(objId.filter(entityMap::containsKey).orElse(null))
+                                        .objectValue(objectValue)
+                                        .time(claimTime)
                                         .polarity((String) rc.getOrDefault("polarity", "POSITIVE"))
-                                        .confidence(0.9)
+                                        .confidence(claimConfidence)
                                         .runId(savedRun.getId())
                                         .origin("AI")
                                         .build();
@@ -261,7 +414,6 @@ public class PipelineOrchestrationService {
                                         int end = ((Number) endObj).intValue();
 
                                         String rawChunkText = null;
-
                                         for (Map<String, Object> rawChunk : rawChunks) {
                                             if (rawChunk.get("seq") instanceof Number
                                                     && ((Number) rawChunk.get("seq")).intValue() == chunkSeq) {
@@ -274,9 +426,7 @@ public class PipelineOrchestrationService {
                                                 && start >= 0
                                                 && end > start
                                                 && end <= rawChunkText.length()) {
-
                                             String extracted = rawChunkText.substring(start, end);
-
                                             if (exactSpan.equals(extracted)) {
                                                 charStart = start;
                                                 charEnd = end;
@@ -285,12 +435,11 @@ public class PipelineOrchestrationService {
                                     }
                                 }
 
-                                // Create or retrieve EvidenceFragment only when source text
-                                // and its offsets have both been verified.
                                 EvidenceFragment fragment = null;
                                 String fragmentId = null;
 
                                 if (charStart != null && charEnd != null) {
+                                    String locInfo = formatLocationInfo(chunkObj);
                                     fragment = evidenceFragmentService.createOrGetFragment(
                                             projectId,
                                             savedRun.getId(),
@@ -299,7 +448,7 @@ public class PipelineOrchestrationService {
                                             charStart,
                                             charEnd,
                                             exactSpan,
-                                            "", // locationInfo placeholder
+                                            locInfo,
                                             doc.getSha256() != null ? doc.getSha256() : ""
                                     );
 
@@ -308,8 +457,6 @@ public class PipelineOrchestrationService {
                                     }
                                 }
 
-                                // Only mark a claim verified when an exact source fragment was
-                                // checked against the stored chunk and persisted successfully.
                                 if (fragmentId != null) {
                                     claim.setSpan(Mention.TextSpan.builder().start(charStart).end(charEnd).build());
                                     claim.setEvidenceStatus("VERIFIED");
@@ -317,6 +464,7 @@ public class PipelineOrchestrationService {
                                 }
                                 Claim savedClaim = claimRepo.save(claim);
                                 claimsCount++;
+                                docClaimsCount++;
                                 sqlMirrorService.syncClaim(savedClaim);
 
                                 if (fragmentId != null) {
@@ -326,7 +474,7 @@ public class PipelineOrchestrationService {
                                             .documentId(doc.getId())
                                             .chunkId(chunkId)
                                             .kind("SUPPORTS")
-                                            .score(0.9)
+                                            .score(claimConfidence)
                                             .excerpt(exactSpan)
                                             .runId(savedRun.getId())
                                             .evidenceFragmentId(fragmentId)
@@ -335,6 +483,9 @@ public class PipelineOrchestrationService {
                                 }
                             }
                         }
+
+                        // Citations
+                        extractedCitations.addAll(extractStringList(ext.get("citations")));
 
                         // Trace
                         @SuppressWarnings("unchecked")
@@ -359,18 +510,48 @@ public class PipelineOrchestrationService {
                     }
                 }
 
+                // Resolve citations to other project documents
+                if (!extractedCitations.isEmpty()) {
+                    List<String> resolvedCites = resolveDocumentCitations(doc, extractedCitations, allProjectDocs);
+                    if (!resolvedCites.isEmpty()) {
+                        doc.setCites(resolvedCites);
+                    }
+                }
+
+                doc.setStats(DocumentMetadata.DocumentStats.builder()
+                        .chunkCount(docChunkCount)
+                        .entityCount(docEntityIds.size())
+                        .claimCount(docClaimsCount)
+                        .build());
                 doc.setStatus("ANALYZED");
                 doc.setUpdatedAt(Instant.now());
                 docRepo.save(doc);
                 sqlMirrorService.syncDocument(doc);
             }
 
-            // 5. Run Polymorphic Conflict Detection
+            // 5. Run Polymorphic Conflict Detection (replace OPEN conflicts, preserve manually reviewed ones)
             List<Claim> allClaims = claimRepo.findByProjectId(projectId);
+            if (allClaims == null) allClaims = new ArrayList<>();
+            conflictRepo.deleteByProjectIdAndStatus(projectId, "OPEN");
+
+            List<Conflict> existingNonOpen = conflictRepo.findByProjectId(projectId);
+            Set<String> existingKeys = new HashSet<>();
+            if (existingNonOpen != null) {
+                for (Conflict ec : existingNonOpen) {
+                    existingKeys.add(conflictSignature(ec));
+                }
+            }
+
             List<Conflict> detectedConflicts = conflictDetector.detectConflicts(allClaims, Collections.emptyMap());
+            List<Conflict> savedNewConflicts = new ArrayList<>();
             for (Conflict cf : detectedConflicts) {
-                conflictRepo.save(cf);
-                sqlMirrorService.syncConflict(cf);
+                String sig = conflictSignature(cf);
+                if (existingKeys.add(sig)) {
+                    cf.setRunId(savedRun.getId());
+                    Conflict savedCf = conflictRepo.save(cf);
+                    savedNewConflicts.add(savedCf);
+                    sqlMirrorService.syncConflict(savedCf);
+                }
             }
 
             // 6. Build & Persist Graph Relationships
@@ -393,7 +574,7 @@ public class PipelineOrchestrationService {
                             .supportingClaimIds(List.of(c.getId()))
                             .evidenceFragmentIds(c.getEvidenceFragmentIds() != null ? c.getEvidenceFragmentIds() : List.of())
                             .evidenceStatus("VERIFIED".equals(c.getEvidenceStatus()) ? "VERIFIED" : "UNVERIFIED")
-                            .documentIds(List.of(c.getDocumentId()))
+                            .documentIds(c.getDocumentId() != null ? List.of(c.getDocumentId()) : List.of())
                             .derivation("EXTRACTED")
                             .runId(savedRun.getId())
                             .build();
@@ -402,21 +583,51 @@ public class PipelineOrchestrationService {
                 }
             }
 
+            // Update entity documentCount and degree from all project relationships & sync SQL mirror
+            List<Relationship> allRels = relRepo.findByProjectId(projectId);
+            Map<String, Integer> degreeMap = new HashMap<>();
+            if (allRels != null) {
+                for (Relationship r : allRels) {
+                    if (r.getFrom() != null && r.getFrom().getId() != null) {
+                        degreeMap.merge(r.getFrom().getId(), 1, Integer::sum);
+                    }
+                    if (r.getTo() != null && r.getTo().getId() != null) {
+                        degreeMap.merge(r.getTo().getId(), 1, Integer::sum);
+                    }
+                }
+            }
+            for (Entity entity : modifiedEntities) {
+                if (entity.getMetrics() == null) entity.setMetrics(new Entity.EntityMetrics());
+                int docCnt = entityDocIds.getOrDefault(entity.getId(), Collections.emptySet()).size();
+                if (docCnt > 0) entity.getMetrics().setDocumentCount(docCnt);
+                int deg = degreeMap.getOrDefault(entity.getId(), 0);
+                entity.getMetrics().setDegree(Math.max(1, deg));
+                entityRepo.save(entity);
+                sqlMirrorService.syncEntity(entity);
+            }
+
             // 7. Update Project Status & Stats
+            List<Conflict> allConflictsAfter = conflictRepo.findByProjectId(projectId);
+            int totalConflictsCount = allConflictsAfter != null && !allConflictsAfter.isEmpty()
+                    ? allConflictsAfter.size()
+                    : savedNewConflicts.size();
+
+            List<DocumentMetadata> activeDocs = docRepo.findByProjectIdAndDeletedAtIsNull(projectId);
+            List<Entity> activeEntities = entityRepo.findByProjectId(projectId);
+
             project.setStatus("ACTIVE");
             project.setGraphVersion(project.getGraphVersion() + 1);
             project.setDirty(false);
             project.setStats(Project.ProjectStats.builder()
-                    .documents((int) docRepo.findByProjectIdAndDeletedAtIsNull(projectId).size())
-                    .entities((int) entityRepo.findByProjectId(projectId).size())
+                    .documents(activeDocs != null ? activeDocs.size() : 0)
+                    .entities(activeEntities != null ? activeEntities.size() : 0)
                     .claims(allClaims.size())
-                    .conflicts(detectedConflicts.size())
+                    .conflicts(totalConflictsCount)
                     .build());
             project.setUpdatedAt(Instant.now());
             projectRepo.save(project);
             sqlMirrorService.syncProject(project);
 
-            // Sync hierarchical Data Entities into User document in MongoDB
             authService.syncUserProjectDataEntities(
                     project.getUserId(),
                     project.getId(),
@@ -431,7 +642,7 @@ public class PipelineOrchestrationService {
                     .chunks(chunksCount)
                     .entities(newEntitiesCount)
                     .claims(claimsCount)
-                    .conflicts(detectedConflicts.size())
+                    .conflicts(totalConflictsCount)
                     .evidenceFragments(evidenceFragmentRepo.countByRunId(savedRun.getId()))
                     .build());
             return runRepo.save(savedRun);
@@ -441,55 +652,218 @@ public class PipelineOrchestrationService {
             savedRun.setStatus("FAILED");
             savedRun.setError(ex.getMessage());
             savedRun.setFinishedAt(Instant.now());
-            // Restore original project status
             project.setStatus(originalStatus);
             projectRepo.save(project);
             return runRepo.save(savedRun);
         }
     }
 
+    private Optional<String> resolveEntityId(String surface, List<String> aliases, Trie aliasTrie, Map<String, Entity> entityMap) {
+        if (surface == null || surface.isBlank()) return Optional.empty();
+        Optional<String> direct = aliasTrie.searchExact(surface);
+        if (direct.isPresent() && entityMap.containsKey(direct.get())) return direct;
+
+        for (String candidate : buildNormalizedCandidates(surface)) {
+            Optional<String> match = aliasTrie.searchExact(candidate);
+            if (match.isPresent() && entityMap.containsKey(match.get())) return match;
+        }
+        for (String alias : aliases) {
+            if (alias == null || alias.isBlank()) continue;
+            Optional<String> match = aliasTrie.searchExact(alias);
+            if (match.isPresent() && entityMap.containsKey(match.get())) return match;
+        }
+        return Optional.empty();
+    }
+
+    private List<String> buildNormalizedCandidates(String surface) {
+        List<String> candidates = new ArrayList<>();
+        String noTitle = TITLE_PREFIX_PATTERN.matcher(surface.trim()).replaceFirst("").trim();
+        if (!noTitle.equals(surface.trim()) && !noTitle.isBlank()) {
+            candidates.add(noTitle);
+        }
+        String noSuffix = CORP_SUFFIX_PATTERN.matcher(noTitle).replaceFirst("").trim();
+        if (!noSuffix.equals(noTitle) && !noSuffix.isBlank()) {
+            candidates.add(noSuffix);
+        }
+        return candidates;
+    }
+
+    private void mergeAliases(Entity entity, String observedName, List<String> extractedAliases, Trie aliasTrie) {
+        if (entity.getAliases() == null) {
+            entity.setAliases(new ArrayList<>());
+        }
+        List<String> toAdd = new ArrayList<>();
+        if (!observedName.equalsIgnoreCase(entity.getCanonicalName())) {
+            toAdd.add(observedName);
+        }
+        toAdd.addAll(extractedAliases);
+        for (String candidate : toAdd) {
+            if (candidate == null || candidate.isBlank()) continue;
+            if (candidate.equalsIgnoreCase(entity.getCanonicalName())) continue;
+            boolean already = entity.getAliases().stream().anyMatch(a -> a.equalsIgnoreCase(candidate));
+            if (!already) {
+                entity.getAliases().add(candidate);
+                aliasTrie.insert(candidate, entity.getId(), entity.getCanonicalName());
+            }
+        }
+    }
+
+    private List<String> extractStringList(Object raw) {
+        List<String> out = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof String s && !s.isBlank()) {
+                    out.add(s.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    private String findMatchingEventDate(List<Map<String, Object>> events, String subj, String obj) {
+        if (events == null || events.isEmpty()) return null;
+        for (Map<String, Object> ev : events) {
+            Object dateObj = ev.get("date");
+            if (!(dateObj instanceof String d) || d.isBlank()) continue;
+            List<String> participants = extractStringList(ev.get("participants"));
+            boolean matchesSubj = subj != null && participants.stream().anyMatch(p -> p.equalsIgnoreCase(subj));
+            boolean matchesObj = obj != null && participants.stream().anyMatch(p -> p.equalsIgnoreCase(obj));
+            if (matchesSubj || matchesObj) {
+                return d.trim();
+            }
+        }
+        return null;
+    }
+
+    private String extractFirstDateString(String text) {
+        if (text == null || text.isBlank()) return null;
+        Matcher m1 = ISO_DATE_PATTERN.matcher(text);
+        if (m1.find()) return m1.group(1);
+        Matcher m2 = MONTH_DAY_YEAR_PATTERN.matcher(text);
+        if (m2.find()) return m2.group(0);
+        Matcher m3 = DAY_MONTH_YEAR_PATTERN.matcher(text);
+        if (m3.find()) return m3.group(0);
+        Matcher m4 = MONTH_YEAR_PATTERN.matcher(text);
+        if (m4.find()) return m4.group(0);
+        Matcher m5 = SLASH_DATE_PATTERN.matcher(text);
+        if (m5.find()) return m5.group(0);
+        return null;
+    }
+
+    private Claim.ClaimTime buildClaimTime(String rawDate) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return new Claim.ClaimTime();
+        }
+        String trimmed = rawDate.trim();
+        Matcher iso = ISO_DATE_PATTERN.matcher(trimmed);
+        if (iso.find()) {
+            return Claim.ClaimTime.builder().start(iso.group(1)).precision("DAY").raw(trimmed).build();
+        }
+        Matcher mdy = MONTH_DAY_YEAR_PATTERN.matcher(trimmed);
+        if (mdy.find()) {
+            String mm = MONTH_MAP.getOrDefault(mdy.group(1).toLowerCase(), "01");
+            String dd = String.format("%02d", Integer.parseInt(mdy.group(2)));
+            String yyyy = mdy.group(3);
+            return Claim.ClaimTime.builder().start(yyyy + "-" + mm + "-" + dd).precision("DAY").raw(trimmed).build();
+        }
+        Matcher dmy = DAY_MONTH_YEAR_PATTERN.matcher(trimmed);
+        if (dmy.find()) {
+            String dd = String.format("%02d", Integer.parseInt(dmy.group(1)));
+            String mm = MONTH_MAP.getOrDefault(dmy.group(2).toLowerCase(), "01");
+            String yyyy = dmy.group(3);
+            return Claim.ClaimTime.builder().start(yyyy + "-" + mm + "-" + dd).precision("DAY").raw(trimmed).build();
+        }
+        Matcher my = MONTH_YEAR_PATTERN.matcher(trimmed);
+        if (my.find()) {
+            String mm = MONTH_MAP.getOrDefault(my.group(1).toLowerCase(), "01");
+            String yyyy = my.group(2);
+            return Claim.ClaimTime.builder().start(yyyy + "-" + mm).precision("MONTH").raw(trimmed).build();
+        }
+        Matcher slash = SLASH_DATE_PATTERN.matcher(trimmed);
+        if (slash.find()) {
+            String mm = String.format("%02d", Integer.parseInt(slash.group(1)));
+            String dd = String.format("%02d", Integer.parseInt(slash.group(2)));
+            String yyyy = slash.group(3);
+            return Claim.ClaimTime.builder().start(yyyy + "-" + mm + "-" + dd).precision("DAY").raw(trimmed).build();
+        }
+        Matcher yr = YEAR_ONLY_PATTERN.matcher(trimmed);
+        if (yr.find()) {
+            return Claim.ClaimTime.builder().start(yr.group(1)).precision("YEAR").raw(trimmed).build();
+        }
+        return Claim.ClaimTime.builder().start(trimmed).precision("EXACT").raw(trimmed).build();
+    }
+
+    private String formatLocationInfo(Chunk chunk) {
+        if (chunk == null || chunk.getLocation() == null) return "";
+        Chunk.ChunkLocation loc = chunk.getLocation();
+        String base = "Page " + loc.getPage() + ", Paragraph " + loc.getParagraph();
+        if (loc.getSubPart() != null && !loc.getSubPart().isBlank()) {
+            base += " (Part " + loc.getSubPart() + ")";
+        }
+        return base;
+    }
+
+    private List<String> resolveDocumentCitations(DocumentMetadata sourceDoc, Set<String> citations, List<DocumentMetadata> projectDocs) {
+        LinkedHashSet<String> citedIds = new LinkedHashSet<>();
+        if (sourceDoc.getCites() != null) {
+            citedIds.addAll(sourceDoc.getCites());
+        }
+        for (String cite : citations) {
+            String lowCite = cite.toLowerCase();
+            for (DocumentMetadata other : projectDocs) {
+                if (other.getId() == null || other.getId().equals(sourceDoc.getId())) continue;
+                String title = other.getTitle() != null ? other.getTitle().toLowerCase() : "";
+                String orig = other.getOriginalName() != null ? other.getOriginalName().toLowerCase() : "";
+                String baseTitle = title.replaceFirst("\\.[^.]+$", "");
+                if ((!title.isBlank() && lowCite.contains(title))
+                        || (!orig.isBlank() && lowCite.contains(orig))
+                        || (!baseTitle.isBlank() && baseTitle.length() > 4 && lowCite.contains(baseTitle))) {
+                    citedIds.add(other.getId());
+                }
+            }
+        }
+        return new ArrayList<>(citedIds);
+    }
+
+    private String conflictSignature(Conflict cf) {
+        String a = cf.getClaimAId() != null ? cf.getClaimAId() : "";
+        String b = cf.getClaimBId() != null ? cf.getClaimBId() : "";
+        String first = a.compareTo(b) <= 0 ? a : b;
+        String second = a.compareTo(b) <= 0 ? b : a;
+        return (cf.getRuleId() != null ? cf.getRuleId() : "") + "::" + first + "::" + second;
+    }
+
     protected Map<String, Object> callExtractionService(String filename, byte[] fileBytes, String mime) {
         try {
-            // --------------------------------------------------------------------- //
-            // 1️⃣  Build RestTemplate with explicit time‑outs (15 s connect, 120 s read)
-            // --------------------------------------------------------------------- //
+            int effectiveReadTimeout = extractionTimeoutMs > 0 ? extractionTimeoutMs : 600_000;
             org.springframework.http.client.SimpleClientHttpRequestFactory requestFactory =
                     new org.springframework.http.client.SimpleClientHttpRequestFactory();
-            requestFactory.setConnectTimeout(15_000);   // 15 seconds
-            requestFactory.setReadTimeout(120_000);    // 120 seconds
+            requestFactory.setConnectTimeout(15_000);
+            requestFactory.setReadTimeout(effectiveReadTimeout);
             org.springframework.web.client.RestTemplate restTemplate =
                     new org.springframework.web.client.RestTemplate(requestFactory);
 
-            // --------------------------------------------------------------------- //
-            // 2️⃣  Build request payload – contract unchanged (filename, mime, content_base64)
-            // --------------------------------------------------------------------- //
             String base64Content = Base64.getEncoder().encodeToString(fileBytes);
-            java.util.Map<String, Object> request = new java.util.HashMap<>();
+            Map<String, Object> request = new HashMap<>();
             request.put("filename", filename);
             request.put("mime", mime != null ? mime : "application/octet-stream");
             request.put("content_base64", base64Content);
 
-            // --------------------------------------------------------------------- //
-            // 3️⃣  Log request metadata (no payload data!)
-            // --------------------------------------------------------------------- //
             String targetUrl = extractionServiceUrl + "/api/extract";
-            log.info("Calling extraction service at {} for file '{}' (size {} bytes)",
-                    targetUrl, filename, fileBytes.length);
+            log.info("Calling extraction service at {} for file '{}' (size {} bytes, timeout {} ms)",
+                    targetUrl, filename, fileBytes.length, effectiveReadTimeout);
 
             org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
-            headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
-            org.springframework.http.HttpEntity<java.util.Map<String, Object>> entity =
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            org.springframework.http.HttpEntity<Map<String, Object>> entity =
                     new org.springframework.http.HttpEntity<>(request, headers);
 
             @SuppressWarnings("unchecked")
-            java.util.Map<String, Object> response = restTemplate.postForObject(
+            Map<String, Object> response = restTemplate.postForObject(
                     targetUrl,
                     entity,
-                    java.util.Map.class);
+                    Map.class);
 
-            // --------------------------------------------------------------------- //
-            // 4️⃣  Log a concise view of the successful response (keys only)
-            // --------------------------------------------------------------------- //
             if (response != null) {
                 log.debug("Extraction service returned keys: {}", response.keySet());
             } else {
@@ -498,9 +872,6 @@ public class PipelineOrchestrationService {
 
             return response;
         } catch (Exception ex) {
-            // --------------------------------------------------------------------- //
-            // 5️⃣  Full exception + stack trace before falling back
-            // --------------------------------------------------------------------- //
             log.warn("Extraction service call FAILED for file '{}'", filename, ex);
             return runEmbeddedFallback(filename, fileBytes);
         }
@@ -523,7 +894,7 @@ public class PipelineOrchestrationService {
         }
         int seq = (int) dVal;
 
-        // Extract location information with safe defaults and validation
+        @SuppressWarnings("unchecked")
         Map<String, Object> locMap = rc.get("location") instanceof Map ? (Map<String, Object>) rc.get("location") : Collections.emptyMap();
         int page = 1;
         if (locMap.get("page") instanceof Number) {
@@ -535,27 +906,24 @@ public class PipelineOrchestrationService {
             int pg = ((Number) locMap.get("paragraph")).intValue();
             if (pg > 0) paragraph = pg;
         }
-        String subPart = locMap.get("subPart") instanceof String ? (String) locMap.get("subPart") : null;
+        Object rawSubPart = locMap.containsKey("subPart") ? locMap.get("subPart") : locMap.get("sub_part");
+        String subPart = rawSubPart != null ? String.valueOf(rawSubPart) : null;
 
-        // Bounding-box validation: must be a list of exactly four numbers
         List<Integer> bbox = null;
         Object bboxObj = locMap.get("bbox");
-        if (bboxObj instanceof List) {
-            List<?> rawBbox = (List<?>) bboxObj;
-            if (rawBbox.size() == 4) {
-                List<Integer> converted = new ArrayList<>();
-                boolean allNumbers = true;
-                for (Object v : rawBbox) {
-                    if (v instanceof Number) {
-                        converted.add(((Number) v).intValue());
-                    } else {
-                        allNumbers = false;
-                        break;
-                    }
+        if (bboxObj instanceof List<?> rawBbox && rawBbox.size() == 4) {
+            List<Integer> converted = new ArrayList<>();
+            boolean allNumbers = true;
+            for (Object v : rawBbox) {
+                if (v instanceof Number) {
+                    converted.add(((Number) v).intValue());
+                } else {
+                    allNumbers = false;
+                    break;
                 }
-                if (allNumbers) {
-                    bbox = converted;
-                }
+            }
+            if (allNumbers) {
+                bbox = converted;
             }
         }
         Chunk.ChunkLocation location = Chunk.ChunkLocation.builder()

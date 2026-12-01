@@ -32,9 +32,17 @@ public class LogicLabController {
         List<Entity> entities = entityRepo.findByProjectId(projectId);
         List<Relationship> relationships = relRepo.findByProjectId(projectId);
 
-        List<String> nodeLabels = entities.stream().map(Entity::getCanonicalName).toList();
+        List<String> nodeLabels = entities.stream()
+                .map(Entity::getCanonicalName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
         Map<String, String> idToName = new HashMap<>();
-        entities.forEach(e -> idToName.put(e.getId(), e.getCanonicalName()));
+        entities.forEach(e -> {
+            if (e.getId() != null && e.getCanonicalName() != null) {
+                idToName.put(e.getId(), e.getCanonicalName());
+            }
+        });
 
         List<Map.Entry<String, String>> edges = new ArrayList<>();
         for (Relationship r : relationships) {
@@ -55,9 +63,17 @@ public class LogicLabController {
         List<Entity> entities = entityRepo.findByProjectId(projectId);
         List<Relationship> relationships = relRepo.findByProjectId(projectId);
 
-        List<String> nodeLabels = entities.stream().map(Entity::getCanonicalName).toList();
+        List<String> nodeLabels = entities.stream()
+                .map(Entity::getCanonicalName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
         Map<String, String> idToName = new HashMap<>();
-        entities.forEach(e -> idToName.put(e.getId(), e.getCanonicalName()));
+        entities.forEach(e -> {
+            if (e.getId() != null && e.getCanonicalName() != null) {
+                idToName.put(e.getId(), e.getCanonicalName());
+            }
+        });
 
         Set<String> relationPairs = new HashSet<>();
         for (Relationship r : relationships) {
@@ -78,9 +94,17 @@ public class LogicLabController {
         List<Entity> entities = entityRepo.findByProjectId(projectId);
         List<Relationship> relationships = relRepo.findByProjectId(projectId);
 
-        List<String> nodeLabels = entities.stream().map(Entity::getCanonicalName).toList();
+        List<String> nodeLabels = entities.stream()
+                .map(Entity::getCanonicalName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
         Map<String, String> idToName = new HashMap<>();
-        entities.forEach(e -> idToName.put(e.getId(), e.getCanonicalName()));
+        entities.forEach(e -> {
+            if (e.getId() != null && e.getCanonicalName() != null) {
+                idToName.put(e.getId(), e.getCanonicalName());
+            }
+        });
 
         Set<String> relationPairs = new HashSet<>();
         for (Relationship r : relationships) {

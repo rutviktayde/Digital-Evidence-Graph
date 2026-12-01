@@ -17,11 +17,13 @@ public interface Repositories {
         boolean existsByEmailIgnoreCase(String email);
     }
 
-    // ---- New EvidenceFragment repository ----
     @Repository
     interface EvidenceFragmentRepository extends MongoRepository<EvidenceFragment, String> {
-        java.util.Optional<EvidenceFragment> findByProjectIdAndRunIdAndDocumentIdAndChunkIdAndCharStartAndCharEnd(String projectId, String runId, String documentId, String chunkId, int charStart, int charEnd);
+        Optional<EvidenceFragment> findByProjectIdAndRunIdAndDocumentIdAndChunkIdAndCharStartAndCharEnd(
+                String projectId, String runId, String documentId, String chunkId, int charStart, int charEnd);
         long countByRunId(String runId);
+        List<EvidenceFragment> findByProjectId(String projectId);
+        void deleteByDocumentId(String documentId);
     }
 
     @Repository
@@ -34,6 +36,7 @@ public interface Repositories {
     interface DocumentRepository extends MongoRepository<DocumentMetadata, String> {
         List<DocumentMetadata> findByProjectIdAndDeletedAtIsNull(String projectId);
         Optional<DocumentMetadata> findByProjectIdAndSha256(String projectId, String sha256);
+        Optional<DocumentMetadata> findByProjectIdAndSha256AndDeletedAtIsNull(String projectId, String sha256);
         List<DocumentMetadata> findByProjectId(String projectId);
     }
 
@@ -64,6 +67,8 @@ public interface Repositories {
         List<Claim> findByProjectId(String projectId);
         List<Claim> findByDocumentId(String documentId);
         List<Claim> findByProjectIdAndSubjectIdAndPredicate(String projectId, String subjectId, String predicate);
+        void deleteByDocumentId(String documentId);
+        void deleteByDocumentIdAndLockedFalse(String documentId);
     }
 
     @Repository
@@ -71,6 +76,7 @@ public interface Repositories {
         List<Evidence> findByClaimId(String claimId);
         List<Evidence> findByDocumentId(String documentId);
         List<Evidence> findByProjectId(String projectId);
+        void deleteByDocumentId(String documentId);
     }
 
     @Repository
@@ -84,6 +90,7 @@ public interface Repositories {
     interface ConflictRepository extends MongoRepository<Conflict, String> {
         List<Conflict> findByProjectId(String projectId);
         List<Conflict> findByProjectIdAndStatus(String projectId, String status);
+        void deleteByProjectIdAndStatus(String projectId, String status);
     }
 
     @Repository

@@ -2,7 +2,6 @@ import traceback
 import json
 import base64
 import os
-import sys
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from urllib.parse import urlparse
@@ -14,8 +13,10 @@ from sqlite_mirror import init_sqlite_db
 
 PORT = int(os.environ.get("EXTRACTION_PORT", 8000))
 
+
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
+
 
 class ExtractionHandler(BaseHTTPRequestHandler):
 
@@ -38,6 +39,34 @@ class ExtractionHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _read_request_body(self) -> bytes:
+        content_length = int(self.headers.get("Content-Length", 0) or 0)
+        transfer_encoding = self.headers.get("Transfer-Encoding")
+        content_type = self.headers.get("Content-Type")
+
+        print("\n[HTTP REQUEST DIAGNOSTICS]", flush=True)
+        print(f"Method: {self.command} | Path: {self.path} | Content-Type: {content_type} | Content-Length: {content_length}", flush=True)
+
+        if transfer_encoding and "chunked" in transfer_encoding.lower():
+            body_parts = []
+            while True:
+                chunk_size_line = self.rfile.readline().strip()
+                if not chunk_size_line:
+                    break
+                chunk_size = int(chunk_size_line.split(b";")[0], 16)
+                if chunk_size == 0:
+                    while self.rfile.readline().strip():
+                        pass
+                    break
+                body_parts.append(self.rfile.read(chunk_size))
+                self.rfile.read(2)  # trailing CRLF
+            post_data = b"".join(body_parts)
+        else:
+            post_data = self.rfile.read(content_length) if content_length > 0 else b""
+
+        print(f"Actual body bytes received: {len(post_data)}", flush=True)
+        return post_data
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path in ["/", "/api/health"]:
@@ -47,75 +76,43 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                 "port": PORT,
                 "model": OLLAMA_MODEL,
                 "ollamaUrl": OLLAMA_URL,
-                "supportedFormats": ["PDF", "DOCX", "TXT", "IMAGE (OCR)"],
+                "supportedFormats": ["PDF", "DOCX", "TXT", "CSV", "MD", "HTML", "IMAGE (OCR)"],
                 "endpoints": {
                     "health": "/api/health",
                     "extract": "POST /api/extract",
-                    "processChunks": "POST /api/process-chunks"
+                    "processChunks": "POST /api/process-chunks",
                 },
-                "uiUrl": "http://localhost:8080/"
+                "uiUrl": "http://localhost:8080/",
             })
         else:
             self.send_json(404, {"error": "Endpoint not found"})
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        
-        
-        content_length = int(self.headers.get("Content-Length", 0))
-        transfer_encoding = self.headers.get("Transfer-Encoding")
-        content_type = self.headers.get("Content-Type")
-
-        print("\n[HTTP REQUEST DIAGNOSTICS]", flush=True)
-        print(f"Method: {self.command}", flush=True)
-        print(f"Path: {self.path}", flush=True)
-        print(f"Content-Type: {content_type}", flush=True)
-        print(f"Content-Length: {content_length}", flush=True)
-        print(f"Transfer-Encoding: {transfer_encoding}", flush=True)
-
-        # Read the request body according to its transfer encoding.
-        if transfer_encoding and "chunked" in transfer_encoding.lower():
-            body_parts = []
-
-            while True:
-                chunk_size_line = self.rfile.readline().strip()
-
-                # Ignore optional chunk extensions.
-                chunk_size = int(chunk_size_line.split(b";")[0], 16)
-
-                if chunk_size == 0:
-                    # Consume optional trailer headers and final blank line.
-                    while self.rfile.readline().strip():
-                        pass
-                    break
-
-                chunk_data = self.rfile.read(chunk_size)
-                body_parts.append(chunk_data)
-
-                # Consume CRLF after each chunk.
-                self.rfile.read(2)
-
-            post_data = b"".join(body_parts)
-
-        else:
-            post_data = self.rfile.read(content_length)
-
-        print(f"Actual body bytes received: {len(post_data)}", flush=True)
-
-
+        post_data = self._read_request_body()
 
         if parsed.path == "/api/extract":
             try:
-                # Accepts JSON: { "filename": "...", "content_base64": "...", "mime": "..." }
-                # OR raw text in { "filename": "...", "text": "..." }
-                req_json = json.loads(post_data.decode("utf-8"))
+                if not post_data:
+                    self.send_json(400, {"error": "Empty request body"})
+                    return
+                try:
+                    req_json = json.loads(post_data.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as je:
+                    self.send_json(400, {"error": f"Invalid JSON payload: {je}"})
+                    return
+
                 filename = req_json.get("filename", "document.txt")
                 mime = req_json.get("mime", "")
 
                 if "content_base64" in req_json:
-                    file_bytes = base64.b64decode(req_json["content_base64"])
+                    try:
+                        file_bytes = base64.b64decode(req_json["content_base64"])
+                    except Exception as b64_err:
+                        self.send_json(400, {"error": f"Invalid base64 content: {b64_err}"})
+                        return
                 elif "text" in req_json:
-                    file_bytes = req_json["text"].encode("utf-8")
+                    file_bytes = str(req_json["text"]).encode("utf-8")
                 else:
                     self.send_json(400, {"error": "Missing 'content_base64' or 'text'"})
                     return
@@ -128,7 +125,9 @@ class ExtractionHandler(BaseHTTPRequestHandler):
 
                 # 3. Extract entities, claims, events from chunks
                 chunk_extractions = []
-                for ch in chunks:
+                total_chunks = len(chunks)
+                for idx, ch in enumerate(chunks, start=1):
+                    print(f"[Pipeline] Processing '{filename}' chunk {idx}/{total_chunks} ({ch.get('charCount', 0)} chars)", flush=True)
                     extraction = extract_from_chunk_ollama(ch["text"])
                     chunk_extractions.append({
                         "seq": ch["seq"],
@@ -136,7 +135,7 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                         "claims": extraction["claims"],
                         "events": extraction["events"],
                         "citations": extraction["citations"],
-                        "trace": extraction["trace"]
+                        "trace": extraction["trace"],
                     })
 
                 response_payload = {
@@ -145,21 +144,19 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                     "pageCount": parsed_doc["page_count"],
                     "meta": parsed_doc["meta"],
                     "chunks": chunks,
-                    "extractions": chunk_extractions
+                    "extractions": chunk_extractions,
                 }
-
                 self.send_json(200, response_payload)
 
+            except ValueError as ve:
+                self.send_json(400, {"error": str(ve), "error_type": type(ve).__name__})
             except Exception as e:
                 print("\n[EXTRACTION ERROR] /api/extract failed", flush=True)
-                print(f"[ERROR TYPE] {type(e).__name__}", flush=True)
-                print(f"[ERROR MESSAGE] {str(e)}", flush=True)
                 traceback.print_exc()
-
                 try:
                     self.send_json(500, {
                         "error": str(e),
-                        "error_type": type(e).__name__
+                        "error_type": type(e).__name__,
                     })
                 except Exception:
                     print("[RESPONSE ERROR] Could not send error response to client.", flush=True)
@@ -179,13 +176,16 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                         "claims": ext["claims"],
                         "events": ext["events"],
                         "citations": ext["citations"],
-                        "trace": ext["trace"]
+                        "trace": ext["trace"],
                     })
                 self.send_json(200, {"extractions": results})
+            except json.JSONDecodeError as je:
+                self.send_json(400, {"error": f"Invalid JSON payload: {je}"})
             except Exception as e:
                 self.send_json(500, {"error": str(e)})
         else:
             self.send_json(404, {"error": "Endpoint not found"})
+
 
 def run_server():
     init_sqlite_db()
@@ -197,6 +197,7 @@ def run_server():
         pass
     finally:
         server.server_close()
+
 
 if __name__ == "__main__":
     run_server()

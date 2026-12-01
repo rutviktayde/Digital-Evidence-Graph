@@ -3,8 +3,7 @@ package com.digital.evidencegraph.controller;
 import com.digital.evidencegraph.dbms.service.SqlMirrorService;
 import com.digital.evidencegraph.model.Chunk;
 import com.digital.evidencegraph.model.DocumentMetadata;
-import com.digital.evidencegraph.repository.Repositories.ChunkRepository;
-import com.digital.evidencegraph.repository.Repositories.DocumentRepository;
+import com.digital.evidencegraph.repository.Repositories.*;
 import com.digital.evidencegraph.service.GridFsStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,7 +16,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.InputStream;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
@@ -31,6 +29,10 @@ public class DocumentController {
 
     private final DocumentRepository docRepo;
     private final ChunkRepository chunkRepo;
+    private final MentionRepository mentionRepo;
+    private final ClaimRepository claimRepo;
+    private final EvidenceRepository evidenceRepo;
+    private final EvidenceFragmentRepository evidenceFragmentRepo;
     private final GridFsStorageService gridFsStorageService;
     private final SqlMirrorService sqlMirrorService;
 
@@ -51,15 +53,14 @@ public class DocumentController {
                 byte[] bytes = file.getBytes();
                 String sha256 = calculateSha256(bytes);
 
-                // Check duplicate within same project
-                Optional<DocumentMetadata> existing = docRepo.findByProjectIdAndSha256(projectId, sha256);
+                // Check active (non-deleted) duplicate within same project
+                Optional<DocumentMetadata> existing = docRepo.findByProjectIdAndSha256AndDeletedAtIsNull(projectId, sha256);
                 if (existing.isPresent()) {
-                    log.info("Duplicate document detected for projectId={}: {}", projectId, originalName);
+                    log.info("Duplicate active document detected for projectId={}: {}", projectId, originalName);
                     uploadedDocs.add(existing.get());
                     continue;
                 }
 
-                // Store in GridFS
                 Map<String, Object> metadata = Map.of(
                         "projectId", projectId,
                         "originalName", originalName,
@@ -148,6 +149,10 @@ public class DocumentController {
                         gridFsStorageService.deleteFile(doc.getFile().getGridfsId());
                     }
                     chunkRepo.deleteByDocumentId(documentId);
+                    mentionRepo.deleteByDocumentId(documentId);
+                    claimRepo.deleteByDocumentId(documentId);
+                    evidenceRepo.deleteByDocumentId(documentId);
+                    evidenceFragmentRepo.deleteByDocumentId(documentId);
                     doc.setDeletedAt(Instant.now());
                     doc.setStatus("DELETED");
                     docRepo.save(doc);
@@ -160,8 +165,8 @@ public class DocumentController {
         String lower = filename.toLowerCase();
         if (lower.endsWith(".pdf") || (mimeType != null && mimeType.contains("pdf"))) return "PDF";
         if (lower.endsWith(".docx") || lower.endsWith(".doc")) return "DOCX";
-        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".tiff")) return "IMAGE";
-        if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv")) return "TXT";
+        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".tiff") || lower.endsWith(".bmp")) return "IMAGE";
+        if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".csv") || lower.endsWith(".json") || lower.endsWith(".html") || lower.endsWith(".log")) return "TXT";
         return "OTHER";
     }
 

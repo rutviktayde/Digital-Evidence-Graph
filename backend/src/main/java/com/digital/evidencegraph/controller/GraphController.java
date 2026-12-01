@@ -42,9 +42,9 @@ public class GraphController {
     public static class GraphNodePayload {
         private String id;
         private String label;
-        private String kind; // DOCUMENT | ENTITY | CLAIM | EVENT
-        private String type; // Subtype (e.g. PDF/TXT or PERSON/ORGANIZATION)
-        private String shape; // "cylinder" for documents, "roundrectangle" for claims, "ellipse" for entities
+        private String kind;
+        private String type;
+        private String shape;
         private Map<String, Object> metrics;
     }
 
@@ -98,16 +98,35 @@ public class GraphController {
         Project project = projectRepo.findById(projectId).orElse(null);
         int version = project != null ? project.getGraphVersion() : 1;
 
-        List<DocumentMetadata> docs = docRepo.findByProjectIdAndDeletedAtIsNull(projectId);
-        List<Entity> entities = entityRepo.findByProjectId(projectId);
-        List<Claim> claims = claimRepo.findByProjectId(projectId);
-        List<Relationship> relationships = relRepo.findByProjectId(projectId);
-        List<Conflict> conflicts = conflictRepo.findByProjectId(projectId);
+        List<DocumentMetadata> docs = safeList(docRepo.findByProjectIdAndDeletedAtIsNull(projectId));
+        List<Entity> entities = safeList(entityRepo.findByProjectId(projectId));
+        List<Claim> claims = safeList(claimRepo.findByProjectId(projectId));
+        List<Relationship> relationships = safeList(relRepo.findByProjectId(projectId));
+        List<Conflict> conflicts = safeList(conflictRepo.findByProjectId(projectId));
+
+        // Batch-load evidence & fragments to avoid N+1 database queries on large real graphs
+        Map<String, List<Evidence>> evidenceByClaimId = new HashMap<>();
+        List<Evidence> projectEvidences = evidenceRepo.findByProjectId(projectId);
+        if (projectEvidences != null) {
+            for (Evidence ev : projectEvidences) {
+                if (ev.getClaimId() != null) {
+                    evidenceByClaimId.computeIfAbsent(ev.getClaimId(), k -> new ArrayList<>()).add(ev);
+                }
+            }
+        }
+        Map<String, EvidenceFragment> fragmentById = new HashMap<>();
+        List<EvidenceFragment> projectFragments = evidenceFragmentRepo.findByProjectId(projectId);
+        if (projectFragments != null) {
+            for (EvidenceFragment frag : projectFragments) {
+                if (frag.getId() != null) {
+                    fragmentById.put(frag.getId(), frag);
+                }
+            }
+        }
 
         List<GraphNodePayload> nodes = new ArrayList<>();
         List<GraphEdgePayload> edges = new ArrayList<>();
 
-        // 1. Document Nodes (Represented as Cylindrical Containers)
         for (DocumentMetadata doc : docs) {
             Map<String, Object> docMetrics = new HashMap<>();
             docMetrics.put("format", doc.getFormat());
@@ -121,12 +140,11 @@ public class GraphController {
                     .label(doc.getTitle())
                     .kind("DOCUMENT")
                     .type(doc.getFormat())
-                    .shape("cylinder") // User explicitly requested cylindrical representation
+                    .shape("cylinder")
                     .metrics(docMetrics)
                     .build());
         }
 
-        // 2. Entity Nodes
         for (Entity e : entities) {
             Map<String, Object> eMetrics = new HashMap<>();
             eMetrics.put("mentionCount", e.getMetrics() != null ? e.getMetrics().getMentionCount() : 0);
@@ -145,8 +163,6 @@ public class GraphController {
                     .build());
         }
 
-        // Only emit relationship edges that resolve to real project entities and claims.
-        // Each edge carries the evidence chain needed by a reviewer to inspect its source.
         Map<String, Entity> entitiesById = new HashMap<>();
         for (Entity entity : entities) {
             if (entity.getId() != null) entitiesById.put(entity.getId(), entity);
@@ -157,11 +173,11 @@ public class GraphController {
         }
         Set<String> contradictedClaimIds = new HashSet<>();
         for (Conflict conflict : conflicts) {
+            if ("DISMISSED".equalsIgnoreCase(conflict.getStatus())) continue;
             if (conflict.getClaimAId() != null) contradictedClaimIds.add(conflict.getClaimAId());
             if (conflict.getClaimBId() != null) contradictedClaimIds.add(conflict.getClaimBId());
         }
 
-        // 3. Evidence-backed edges
         for (Relationship r : relationships) {
             if (r.getFrom() == null || r.getTo() == null
                     || !"ENTITY".equals(r.getFrom().getKind()) || !"ENTITY".equals(r.getTo().getKind())
@@ -184,14 +200,19 @@ public class GraphController {
 
                 if (!"VERIFIED".equals(claim.getEvidenceStatus()) || claim.getSpan() == null) continue;
                 List<String> claimFragmentIds = claim.getEvidenceFragmentIds() != null ? claim.getEvidenceFragmentIds() : List.of();
-                for (Evidence evidence : evidenceRepo.findByClaimId(claimId)) {
+                List<Evidence> claimEvidences = evidenceByClaimId.containsKey(claimId)
+                        ? evidenceByClaimId.get(claimId)
+                        : safeList(evidenceRepo.findByClaimId(claimId));
+                for (Evidence evidence : claimEvidences) {
                     String fragmentId = evidence.getEvidenceFragmentId();
                     if (!"SUPPORTS".equals(evidence.getKind()) || fragmentId == null
                             || !Objects.equals(evidence.getProjectId(), projectId)
                             || !Objects.equals(evidence.getDocumentId(), claim.getDocumentId())
                             || !Objects.equals(evidence.getChunkId(), claim.getChunkId())
                             || !claimFragmentIds.contains(fragmentId)) continue;
-                    EvidenceFragment fragment = evidenceFragmentRepo.findById(fragmentId).orElse(null);
+                    EvidenceFragment fragment = fragmentById.containsKey(fragmentId)
+                            ? fragmentById.get(fragmentId)
+                            : evidenceFragmentRepo.findById(fragmentId).orElse(null);
                     if (fragment == null || !Objects.equals(fragment.getProjectId(), projectId)
                             || !Objects.equals(fragment.getDocumentId(), claim.getDocumentId())
                             || !Objects.equals(fragment.getChunkId(), claim.getChunkId())
@@ -204,7 +225,6 @@ public class GraphController {
                     hasVerifiedEvidence = true;
                 }
             }
-            // A relationship without a matching, persisted claim is not a graph edge.
             if (supportingClaims.isEmpty()) continue;
 
             String evidenceStatus = contradicted ? "CONTRADICTED"
@@ -266,5 +286,9 @@ public class GraphController {
             }
         }
         return ResponseEntity.ok(dsaGraphService.detectDocumentCircularSourcing(citationGraph));
+    }
+
+    private <T> List<T> safeList(List<T> input) {
+        return input != null ? input : Collections.emptyList();
     }
 }

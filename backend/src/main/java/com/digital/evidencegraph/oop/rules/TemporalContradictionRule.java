@@ -29,16 +29,31 @@ public class TemporalContradictionRule implements ConflictRule {
             return Optional.empty();
         }
 
-        // Check if both have explicit time markers that contradict
         if (claimA.getTime() != null && claimB.getTime() != null) {
             String timeA = claimA.getTime().getStart();
             String timeB = claimB.getTime().getStart();
 
-            if (timeA != null && timeB != null && !timeA.isBlank() && !timeB.isBlank() && !timeA.equalsIgnoreCase(timeB)) {
-                String predA = claimA.getPredicate() != null ? claimA.getPredicate() : "";
-                String predB = claimB.getPredicate() != null ? claimB.getPredicate() : "";
+            if (timeA != null && timeB != null && !timeA.isBlank() && !timeB.isBlank()) {
+                String normA = timeA.trim();
+                String normB = timeB.trim();
+                if (normA.equalsIgnoreCase(normB)) {
+                    return Optional.empty();
+                }
+                // A more specific date (e.g. "2024-03-15") refines a coarser one ("2024-03" or "2024")
+                if (normA.startsWith(normB) || normB.startsWith(normA)) {
+                    return Optional.empty();
+                }
 
-                if (predA.equalsIgnoreCase(predB)) {
+                // If both have objectId, only compare if they refer to the same target object
+                if (claimA.getObjectId() != null && claimB.getObjectId() != null
+                        && !claimA.getObjectId().equals(claimB.getObjectId())) {
+                    return Optional.empty();
+                }
+
+                String predA = claimA.getPredicate() != null ? claimA.getPredicate().trim() : "";
+                String predB = claimB.getPredicate() != null ? claimB.getPredicate().trim() : "";
+
+                if (!predA.isBlank() && predA.equalsIgnoreCase(predB)) {
                     List<String> docIds = new ArrayList<>();
                     if (claimA.getDocumentId() != null) docIds.add(claimA.getDocumentId());
                     if (claimB.getDocumentId() != null && !docIds.contains(claimB.getDocumentId())) docIds.add(claimB.getDocumentId());
@@ -50,9 +65,9 @@ public class TemporalContradictionRule implements ConflictRule {
                             .documentIds(docIds)
                             .ruleId(getRuleId())
                             .severity("MEDIUM")
-                            .explanation(String.format("Temporal discrepancy for action '%s': dated '%s' in one document vs '%s' in another.",
-                                    predA, timeA, timeB))
-                            .benignNote("Could indicate announcement date versus actual operational launch date.")
+                            .explanation(String.format("Temporal discrepancy for action '%s': dated '%s' vs '%s'.",
+                                    predA, normA, normB))
+                            .benignNote("Could indicate announcement date versus actual operational date.")
                             .status("OPEN")
                             .build());
                 }

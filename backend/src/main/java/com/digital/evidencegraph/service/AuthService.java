@@ -1,5 +1,6 @@
 package com.digital.evidencegraph.service;
 
+import com.digital.evidencegraph.model.Chunk;
 import com.digital.evidencegraph.model.User;
 import com.digital.evidencegraph.model.User.*;
 import com.digital.evidencegraph.repository.Repositories.*;
@@ -27,6 +28,8 @@ public class AuthService {
     private final ConflictRepository conflictRepo;
     private final ChunkRepository chunkRepo;
     private final RunRepository runRepo;
+
+    private static final int MAX_EMBEDDED_RECORDS = 200;
 
     @Data
     @Builder
@@ -111,56 +114,79 @@ public class AuthService {
     }
 
     /**
-     * Synchronizes a project's data entities into the user's hierarchical document in MongoDB
-     * so MongoDB Compass shows:
-     * Database: digital-evidence-graph
-     *   └── UserName
-     *       └── Research Projects
-     *           └── Data Entities (chunks, claims, conflicts, documents, entities, relationships, runs)
+     * Synchronizes a bounded project summary into the user's hierarchical document
+     * in MongoDB without risking MongoDB's 16 MB BSON document size limit on large corpora.
      */
     public void syncUserProjectDataEntities(String userId, String projectId, String projectName, String desc, int graphVersion) {
         if (userId == null) return;
-        userRepo.findById(userId).ifPresent(user -> {
-            UserResearchProject projectEntry = null;
-            for (UserResearchProject p : user.getResearchProjects()) {
-                if (projectId.equals(p.getProjectId())) {
-                    projectEntry = p;
-                    break;
+        try {
+            userRepo.findById(userId).ifPresent(user -> {
+                UserResearchProject projectEntry = null;
+                for (UserResearchProject p : user.getResearchProjects()) {
+                    if (projectId.equals(p.getProjectId())) {
+                        projectEntry = p;
+                        break;
+                    }
                 }
-            }
 
-            if (projectEntry == null) {
-                projectEntry = UserResearchProject.builder()
-                        .projectId(projectId)
-                        .projectName(projectName)
-                        .description(desc)
-                        .status("ACTIVE")
-                        .graphVersion(graphVersion)
-                        .createdAt(Instant.now())
-                        .updatedAt(Instant.now())
-                        .dataEntities(new DataEntitiesContainer())
-                        .build();
-                user.getResearchProjects().add(projectEntry);
-            } else {
-                projectEntry.setProjectName(projectName);
-                projectEntry.setGraphVersion(graphVersion);
-                projectEntry.setUpdatedAt(Instant.now());
-            }
+                if (projectEntry == null) {
+                    projectEntry = UserResearchProject.builder()
+                            .projectId(projectId)
+                            .projectName(projectName)
+                            .description(desc)
+                            .status("ACTIVE")
+                            .graphVersion(graphVersion)
+                            .createdAt(Instant.now())
+                            .updatedAt(Instant.now())
+                            .dataEntities(new DataEntitiesContainer())
+                            .build();
+                    user.getResearchProjects().add(projectEntry);
+                } else {
+                    projectEntry.setProjectName(projectName);
+                    projectEntry.setGraphVersion(graphVersion);
+                    projectEntry.setUpdatedAt(Instant.now());
+                }
 
-            // Populate all data entities for this project
-            DataEntitiesContainer de = projectEntry.getDataEntities();
-            de.setDocuments(docRepo.findByProjectIdAndDeletedAtIsNull(projectId));
-            de.setEntities(entityRepo.findByProjectId(projectId));
-            de.setClaims(claimRepo.findByProjectId(projectId));
-            de.setRelationships(relRepo.findByProjectId(projectId));
-            de.setConflicts(conflictRepo.findByProjectId(projectId));
-            de.setChunks(chunkRepo.findByProjectId(projectId));
-            de.setRuns(runRepo.findByProjectIdOrderByStartedAtDesc(projectId));
+                DataEntitiesContainer de = projectEntry.getDataEntities();
+                de.setDocuments(capList(docRepo.findByProjectIdAndDeletedAtIsNull(projectId), MAX_EMBEDDED_RECORDS));
+                de.setEntities(capList(entityRepo.findByProjectId(projectId), MAX_EMBEDDED_RECORDS));
+                de.setClaims(capList(claimRepo.findByProjectId(projectId), MAX_EMBEDDED_RECORDS));
+                de.setRelationships(capList(relRepo.findByProjectId(projectId), MAX_EMBEDDED_RECORDS));
+                de.setConflicts(capList(conflictRepo.findByProjectId(projectId), MAX_EMBEDDED_RECORDS));
+                // Omit full chunk text inside the embedded User document to stay well under 16 MB BSON limit;
+                // full chunks are stored in the flat `chunks` collection.
+                List<Chunk> chunks = chunkRepo.findByProjectId(projectId);
+                List<Chunk> lightweightChunks = new ArrayList<>();
+                for (int i = 0; i < Math.min(chunks.size(), 50); i++) {
+                    Chunk c = chunks.get(i);
+                    String txt = c.getText();
+                    lightweightChunks.add(Chunk.builder()
+                            .id(c.getId())
+                            .projectId(c.getProjectId())
+                            .documentId(c.getDocumentId())
+                            .seq(c.getSeq())
+                            .kind(c.getKind())
+                            .charCount(c.getCharCount())
+                            .text(txt != null && txt.length() > 200 ? txt.substring(0, 200) + "..." : txt)
+                            .location(c.getLocation())
+                            .build());
+                }
+                de.setChunks(lightweightChunks);
+                de.setRuns(capList(runRepo.findByProjectIdOrderByStartedAtDesc(projectId), 50));
 
-            user.setUpdatedAt(Instant.now());
-            userRepo.save(user);
-            log.info("Synced hierarchical DataEntities to MongoDB user '{}' for project '{}'", user.getUsername(), projectId);
-        });
+                user.setUpdatedAt(Instant.now());
+                userRepo.save(user);
+                log.info("Synced hierarchical DataEntities to MongoDB user '{}' for project '{}'", user.getUsername(), projectId);
+            });
+        } catch (Exception ex) {
+            log.warn("Skipped hierarchical User document sync for project {} (non-fatal): {}", projectId, ex.getMessage());
+        }
+    }
+
+    private <T> List<T> capList(List<T> items, int limit) {
+        if (items == null) return new ArrayList<>();
+        if (items.size() <= limit) return items;
+        return new ArrayList<>(items.subList(0, limit));
     }
 
     private String hashPassword(String password) {
