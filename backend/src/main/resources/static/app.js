@@ -466,16 +466,52 @@ function applyGraphFilters(shouldRelayout = false) {
   }
 
   if (showEntities) {
+    const entityNodeIds = new Set(entNodes.map(n => n.id));
+    const claimNodeById = new Map(
+      allNodes.filter(n => n.kind === "CLAIM").map(n => [n.claimData.id, n])
+    );
+    const claimsByEntityId = new Map();
+    claimNodes.forEach(c => {
+      const claimNode = claimNodeById.get(c.id);
+      if (!claimNode) return;
+      [c.subjectId, c.objectId].forEach(entityId => {
+        if (!entityId) return;
+        const entityNodeId = "ent_" + entityId;
+        if (!entityNodeIds.has(entityNodeId)) return;
+        if (!claimsByEntityId.has(entityNodeId)) claimsByEntityId.set(entityNodeId, []);
+        claimsByEntityId.get(entityNodeId).push(claimNode);
+      });
+    });
+    let unlinkedIndex = 0;
     entNodes.forEach((n, idx) => {
       const id = n.id;
       const old = prevPos.get(id);
-      const angle = (idx / Math.max(1, entNodes.length)) * 2 * Math.PI + 0.6;
-      const radius = (300 + (idx % 3) * 60) * ringScale;
+      const linkedClaims = claimsByEntityId.get(id) || [];
+      let initialX;
+      let initialY;
+      if (linkedClaims.length > 0) {
+        // Seed claimed entities beside the claims that actually name them.
+        // The existing claim edges then pull the nodes into a connected cluster.
+        const centerX = linkedClaims.reduce((sum, claim) => sum + claim.x, 0) / linkedClaims.length;
+        const centerY = linkedClaims.reduce((sum, claim) => sum + claim.y, 0) / linkedClaims.length;
+        const angle = ((idx * 137.508) % 360) * Math.PI / 180;
+        const radius = 42 + (idx % 3) * 10;
+        initialX = centerX + Math.cos(angle) * radius;
+        initialY = centerY + Math.sin(angle) * radius;
+      } else {
+        // Keep genuinely unlinked entities visible and selectable near the graph;
+        // do not draw a made-up relationship to make them appear connected.
+        const angle = (unlinkedIndex / Math.max(1, entNodes.length)) * 2 * Math.PI + 0.6;
+        const radius = 190 + Math.floor(unlinkedIndex / 24) * 55;
+        initialX = width / 2 + Math.cos(angle) * radius;
+        initialY = height / 2 + Math.sin(angle) * radius;
+        unlinkedIndex++;
+      }
       allNodes.push({
         ...n,
         kind: "ENTITY",
-        x: old ? old.x : width / 2 + Math.cos(angle) * radius,
-        y: old ? old.y : height / 2 + Math.sin(angle) * radius,
+        x: old ? old.x : initialX,
+        y: old ? old.y : initialY,
         vx: 0,
         vy: 0,
         radius: 9
@@ -486,12 +522,13 @@ function applyGraphFilters(shouldRelayout = false) {
   // Apply text query filter (keep matched nodes plus their directly connected neighbors)
   let filteredNodes = allNodes;
   const rawEdges = [];
+  const displayedEntityIds = new Set(entNodes.map(n => n.id));
   if (showClaims) {
     rawGraphState.claims.forEach(c => {
-      if (c.subjectId && showEntities) {
+      if (c.subjectId && showEntities && displayedEntityIds.has("ent_" + c.subjectId)) {
         rawEdges.push({ from: "claim_" + c.id, to: "ent_" + c.subjectId, label: "HasSubject" });
       }
-      if (c.objectId && showEntities) {
+      if (c.objectId && showEntities && displayedEntityIds.has("ent_" + c.objectId)) {
         rawEdges.push({ from: "claim_" + c.id, to: "ent_" + c.objectId, label: "HasObject" });
       }
       if (c.documentId && showDocs) {
@@ -995,13 +1032,18 @@ function selectNode(node) {
   } else {
     const m = node.metrics || {};
     const aliases = Array.isArray(m.aliases) && m.aliases.length > 0 ? m.aliases.join(", ") : "None";
+    const entityConfidence = Number(m.avgConfidence);
+    const confidenceText = Number.isFinite(entityConfidence) && entityConfidence > 0 && entityConfidence <= 1
+      ? `${(entityConfidence * 100).toFixed(0)}%`
+      : "Not recorded";
     metricsContainer.innerHTML = `
       <div class="inspector-row"><span class="inspector-key">Type:</span><span class="inspector-val">${escapeHtml(node.type || "OTHER")}</span></div>
-      <div class="inspector-row"><span class="inspector-key">Degree:</span><span class="inspector-val">${m.degree || 1}</span></div>
-      <div class="inspector-row"><span class="inspector-key">Mentions:</span><span class="inspector-val">${m.mentionCount || 1}</span></div>
-      <div class="inspector-row"><span class="inspector-key">Documents:</span><span class="inspector-val">${m.documentCount || 1}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Degree:</span><span class="inspector-val">${m.degree ?? 0}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Mentions:</span><span class="inspector-val">${m.mentionCount ?? 0}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Documents:</span><span class="inspector-val">${m.documentCount ?? 0}</span></div>
       <div class="inspector-row"><span class="inspector-key">Aliases:</span><span class="inspector-val">${escapeHtml(aliases)}</span></div>
-      <div class="inspector-row"><span class="inspector-key">Confidence:</span><span class="inspector-val">${((m.avgConfidence || 0.9) * 100).toFixed(0)}%</span></div>
+      <div class="inspector-row"><span class="inspector-key">Entity confidence:</span><span class="inspector-val">${confidenceText}</span></div>
+      <div class="inspector-row"><span class="inspector-key">Meaning:</span><span class="inspector-val">Stored entity metric; it does not establish a relationship.</span></div>
     `;
     document.getElementById("inspectorActions").innerHTML = ``;
   }
