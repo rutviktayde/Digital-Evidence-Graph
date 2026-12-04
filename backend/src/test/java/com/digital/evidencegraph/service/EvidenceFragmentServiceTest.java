@@ -25,7 +25,6 @@ class EvidenceFragmentServiceTest {
     private final AtomicInteger findCalls = new AtomicInteger();
     private final AtomicReference<Object[]> lastFindArgs = new AtomicReference<>();
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         existingToReturn = Optional.empty();

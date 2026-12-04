@@ -33,7 +33,6 @@ public class RelationAnalyzer {
     public RelationAnalysisResult analyzeRelation(List<String> elements, Set<String> relationPairs) {
         // relationPairs are encoded as "elemA->elemB"
         List<String> details = new ArrayList<>();
-        int n = elements.size();
 
         // 1. Reflexivity: (x, x) in R for all x
         boolean reflexive = true;

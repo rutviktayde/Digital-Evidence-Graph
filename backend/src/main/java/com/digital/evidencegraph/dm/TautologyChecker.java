@@ -120,7 +120,6 @@ public class TautologyChecker {
         StringScanner(String s) { this.str = s; }
         char peek() { return pos < str.length() ? str.charAt(pos) : '\0'; }
         char next() { return pos < str.length() ? str.charAt(pos++) : '\0'; }
-        boolean hasNext() { return pos < str.length(); }
     }
 
     private boolean parseIff(StringScanner sc) {

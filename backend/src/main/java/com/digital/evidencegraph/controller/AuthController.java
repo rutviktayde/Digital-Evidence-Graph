@@ -1,6 +1,5 @@
 package com.digital.evidencegraph.controller;
 
-import com.digital.evidencegraph.model.User;
 import com.digital.evidencegraph.repository.Repositories.UserRepository;
 import com.digital.evidencegraph.service.AuthService;
 import lombok.Data;

@@ -2,7 +2,6 @@ package com.digital.evidencegraph.controller;
 
 import com.digital.evidencegraph.dbms.service.SqlMirrorService;
 import com.digital.evidencegraph.model.Entity;
-import com.digital.evidencegraph.model.Project;
 import com.digital.evidencegraph.repository.Repositories.EntityRepository;
 import com.digital.evidencegraph.repository.Repositories.ProjectRepository;
 import lombok.RequiredArgsConstructor;

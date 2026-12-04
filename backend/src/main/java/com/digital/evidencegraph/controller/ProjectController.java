@@ -23,16 +23,6 @@ import java.util.Optional;
 public class ProjectController {
 
     private final ProjectRepository projectRepo;
-    private final DocumentRepository docRepo;
-    private final ChunkRepository chunkRepo;
-    private final EntityRepository entityRepo;
-    private final MentionRepository mentionRepo;
-    private final ClaimRepository claimRepo;
-    private final EvidenceRepository evidenceRepo;
-    private final RelationshipRepository relRepo;
-    private final ConflictRepository conflictRepo;
-    private final RunRepository runRepo;
-    private final AnalysisResultRepository analysisRepo;
     private final SqlMirrorService sqlMirrorService;
     private final AuthService authService;
     private final UserRepository userRepo;
