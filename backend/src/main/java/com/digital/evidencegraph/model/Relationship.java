@@ -52,7 +52,18 @@ public class Relationship {
     private String evidenceStatus = "UNVERIFIED"; // VERIFIED | UNVERIFIED | INFERRED | CONTRADICTED
 
     @Builder.Default
+    private String corroborationStatus = "SINGLE_SOURCE"; // SINGLE_SOURCE | CORROBORATED | INFERRED | CONTRADICTED
+
+    @Builder.Default
     private List<String> documentIds = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> timestamps = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> conflictIds = new ArrayList<>();
+
+    private String explanation;
 
     @Builder.Default
     private String derivation = "EXTRACTED"; // EXTRACTED | INFERRED | MANUAL
@@ -65,7 +76,7 @@ public class Relationship {
     @AllArgsConstructor
     public static class NodeReference {
         @Builder.Default
-        private String kind = "ENTITY"; // ENTITY | CLAIM | EVENT | DOCUMENT
+        private String kind = "ENTITY"; // ENTITY | CLAIM | EVENT | DOCUMENT | EVIDENCE_FRAGMENT
         private String id;
     }
 }

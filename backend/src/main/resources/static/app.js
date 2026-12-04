@@ -225,12 +225,12 @@ async function fetchProjectsForDashboard() {
     if (!Array.isArray(projects) || projects.length === 0) {
       grid.innerHTML = `
         <div class="empty-dashboard-card" style="grid-column: 1 / -1;">
-          <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">📂</div>
+          <div class="empty-state-icon"><span class="ui-icon ui-icon-xl ui-icon-folder" aria-hidden="true"></span></div>
           <h3 style="font-size: 1.25rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.5rem;">No Research Projects Yet</h3>
           <p style="font-size: 0.875rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 1.5rem;">
             Create your first research project to ingest documents, extract claims with local Ollama, and visualize the evidence graph.
           </p>
-          <button class="btn-blue" onclick="openNewProjectModal()">+ Create First Project</button>
+          <button class="btn-blue" onclick="openNewProjectModal()"><span class="ui-icon ui-icon-plus" aria-hidden="true"></span>Create First Project</button>
         </div>
       `;
       updateProjectDropdown([]);
@@ -255,15 +255,17 @@ async function fetchProjectsForDashboard() {
         </div>
         <div class="project-card-desc">${escapeHtml(p.description || "Forensic evidence project")}</div>
         <div class="project-chips">
-          <span class="chip">📄 ${docs} docs</span>
-          <span class="chip">📦 ${entities} entities</span>
-          <span class="chip">🔗 ${claims} claims</span>
-          ${conflicts > 0 ? `<span class="chip chip-conflict">⚠️ ${conflicts} contradictions</span>` : `<span class="chip" style="color: #10b981;">✓ 0 conflicts</span>`}
+          <span class="chip"><span class="ui-icon ui-icon-sm ui-icon-doc" aria-hidden="true"></span>${docs} docs</span>
+          <span class="chip"><span class="ui-icon ui-icon-sm ui-icon-cube" aria-hidden="true"></span>${entities} entities</span>
+          <span class="chip"><span class="ui-icon ui-icon-sm ui-icon-link" aria-hidden="true"></span>${claims} claims</span>
+          ${conflicts > 0
+            ? `<span class="chip chip-conflict"><span class="ui-icon ui-icon-sm ui-icon-alert" aria-hidden="true"></span>${conflicts} contradictions</span>`
+            : `<span class="chip chip-clear"><span class="ui-icon ui-icon-sm ui-icon-check" aria-hidden="true"></span>0 conflicts</span>`}
         </div>
         <div class="project-card-actions">
-          <button class="btn-blue" style="flex: 1;" onclick="openProjectWorkspace('${escapeAttr(p.id)}')">Open Evidence Graph &rarr;</button>
+          <button class="btn-blue" style="flex: 1;" onclick="openProjectWorkspace('${escapeAttr(p.id)}')">Open Evidence Graph <span class="ui-icon ui-icon-arrow-right" aria-hidden="true"></span></button>
           <button class="btn-minimal" onclick="openResearchMoreForProject('${escapeAttr(p.id)}')">Research More!</button>
-          <button class="btn-minimal" style="color: #dc2626;" onclick="deleteProject('${escapeAttr(p.id)}')" title="Delete Project">&times;</button>
+          <button class="btn-minimal" style="color: #dc2626;" onclick="deleteProject('${escapeAttr(p.id)}')" title="Delete Project" aria-label="Delete Project"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
         </div>
       `;
       grid.appendChild(card);

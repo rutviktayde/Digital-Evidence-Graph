@@ -36,9 +36,13 @@ public class Claim {
 
     private String subjectId; // Canonical entity ID
 
+    private String subjectName; // Preserved surface subject label
+
     private String predicate;
 
     private String objectId; // Canonical entity ID (if object is an entity)
+
+    private String objectName; // Preserved surface object label
 
     private Map<String, Object> objectValue; // Literal value (if object is literal/date/amount)
 
@@ -46,7 +50,7 @@ public class Claim {
     private ClaimTime time = new ClaimTime();
 
     @Builder.Default
-    private String polarity = "POSITIVE"; // POSITIVE | NEGATIVE
+    private String polarity = "POSITIVE"; // POSITIVE | NEGATIVE | UNCERTAIN
 
     @Builder.Default
     private double confidence = 0.85;
@@ -73,6 +77,8 @@ public class Claim {
     private String extractionMethod;
     private String speaker;
     private String location;
+    private String locationEntityId; // Resolved LOCATION entity ID if available
+    private String eventId; // Linked Event ID if correlated with an event
     private String modality;
     private String observationType;
     @Builder.Default
@@ -86,7 +92,9 @@ public class Claim {
         private String start;
         private String end;
         @Builder.Default
-        private String precision = "EXACT"; // YEAR | MONTH | DAY | EXACT
+        private String precision = "EXACT"; // YEAR | MONTH | DAY | EXACT | APPROXIMATE
+        @Builder.Default
+        private boolean approximate = false;
         private String raw;
     }
 

@@ -45,5 +45,8 @@ public class EvidenceFragment {
     private String runId;
 
     @Builder.Default
+    private String verificationStatus = "VERIFIED"; // VERIFIED | UNVERIFIED
+
+    @Builder.Default
     private Instant createdAt = Instant.now();
 }

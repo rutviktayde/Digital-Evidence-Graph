@@ -23,6 +23,7 @@ public interface Repositories {
                 String projectId, String runId, String documentId, String chunkId, int charStart, int charEnd);
         long countByRunId(String runId);
         List<EvidenceFragment> findByProjectId(String projectId);
+        List<EvidenceFragment> findByDocumentId(String documentId);
         void deleteByDocumentId(String documentId);
     }
 
@@ -67,6 +68,9 @@ public interface Repositories {
         List<Claim> findByProjectId(String projectId);
         List<Claim> findByDocumentId(String documentId);
         List<Claim> findByProjectIdAndSubjectIdAndPredicate(String projectId, String subjectId, String predicate);
+        List<Claim> findByProjectIdAndSubjectId(String projectId, String subjectId);
+        List<Claim> findByProjectIdAndObjectId(String projectId, String objectId);
+        List<Claim> findByRunId(String runId);
         void deleteByDocumentId(String documentId);
         void deleteByDocumentIdAndLockedFalse(String documentId);
     }
@@ -82,6 +86,7 @@ public interface Repositories {
     @Repository
     interface RelationshipRepository extends MongoRepository<Relationship, String> {
         List<Relationship> findByProjectId(String projectId);
+        List<Relationship> findByProjectIdAndRunId(String projectId, String runId);
         void deleteByProjectId(String projectId);
         void deleteByProjectIdAndRunId(String projectId, String runId);
     }
@@ -91,6 +96,21 @@ public interface Repositories {
         List<Conflict> findByProjectId(String projectId);
         List<Conflict> findByProjectIdAndStatus(String projectId, String status);
         void deleteByProjectIdAndStatus(String projectId, String status);
+    }
+
+    @Repository
+    interface EventRepository extends MongoRepository<Event, String> {
+        List<Event> findByProjectId(String projectId);
+        List<Event> findByProjectIdOrderByStartTimeAsc(String projectId);
+        void deleteByProjectIdAndRunId(String projectId, String runId);
+    }
+
+    @Repository
+    interface FindingRepository extends MongoRepository<Finding, String> {
+        List<Finding> findByProjectId(String projectId);
+        List<Finding> findByProjectIdAndKind(String projectId, String kind);
+        List<Finding> findByProjectIdAndHumanReviewStatus(String projectId, String humanReviewStatus);
+        void deleteByProjectIdAndHumanReviewStatus(String projectId, String humanReviewStatus);
     }
 
     @Repository

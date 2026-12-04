@@ -74,5 +74,9 @@ public class Run {
         private int conflicts = 0;
         @Builder.Default
         private long evidenceFragments = 0;
+        @Builder.Default
+        private int events = 0;
+        @Builder.Default
+        private int findings = 0;
     }
 }

@@ -32,7 +32,9 @@ public class Entity {
     private String canonicalName;
 
     @Builder.Default
-    private String type = "OTHER"; // PERSON | ORGANIZATION | PRODUCT | LOCATION | DATE | OTHER
+    private String type = "OTHER"; // PERSON | ORGANIZATION | ASSET | VEHICLE | LOCATION | EVENT | ACCOUNT | DOCUMENT | PRODUCT | DATE | OTHER
+
+    private String description;
 
     @Builder.Default
     private List<String> aliases = new ArrayList<>();
@@ -42,6 +44,31 @@ public class Entity {
 
     @Builder.Default
     private EntityMetrics metrics = new EntityMetrics();
+
+    @Builder.Default
+    private double extractionConfidence = 0.0;
+
+    @Builder.Default
+    private double resolutionConfidence = 0.0;
+
+    @Builder.Default
+    private List<String> claimIds = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> evidenceFragmentIds = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> documentIds = new ArrayList<>();
+
+    private String firstObservedAt;
+
+    private String lastObservedAt;
+
+    @Builder.Default
+    private List<ResolutionDecision> resolutionHistory = new ArrayList<>();
+
+    @Builder.Default
+    private Map<String, DocumentContribution> documentContributions = new HashMap<>();
 
     @Builder.Default
     private List<String> mergedFrom = new ArrayList<>(); // Entity IDs merged via Union-Find
@@ -74,5 +101,40 @@ public class Entity {
         @Builder.Default
         private int degree = 0;
         private Instant updatedAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ResolutionDecision {
+        private String surfaceText;
+        private String canonicalName;
+        private String sourceDocumentId;
+        private String chunkId;
+        private String runId;
+        private String strategy; // EXACT | NORMALIZED_TITLE | NORMALIZED_CORP | INITIAL_MATCH | UNION_FIND | MANUAL | NEW_ENTITY
+        private double confidence;
+        private String notes;
+        private Instant timestamp;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DocumentContribution {
+        private String documentId;
+        private String documentTitle;
+        @Builder.Default
+        private int mentionCount = 0;
+        @Builder.Default
+        private int claimCount = 0;
+        @Builder.Default
+        private int fragmentCount = 0;
+        @Builder.Default
+        private double relevanceShare = 0.0; // Share in [0.0, 1.0] computed transparently from mentions + claims + verified fragments
+        @Builder.Default
+        private double documentWeight = 0.5;
     }
 }
