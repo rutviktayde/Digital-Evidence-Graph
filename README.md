@@ -46,13 +46,15 @@ Incremental extraction runs will **never overwrite** locked records.
 - **Java 21**
 - **Python 3.10+**
 - **MongoDB** running locally on port `27017`
+- Scanned or image-based PDFs use the bundled `tesserocr` engine and English data from `extraction-service/requirements.txt`; a system Tesseract 5 installation is optional. If present, it can be discovered on `PATH` or configured through `TESSERACT_CMD`.
 - *(Optional)* **Ollama** running `qwen3.5:4b` on port `11434` (an automatic NLP heuristic fallback runs if Ollama is offline)
 
 ### Step 1: Start Python Extraction Microservice
 ```powershell
+python -m pip install -r extraction-service/requirements.txt
 python extraction-service/server.py
 ```
-*Service starts on `http://localhost:8000`*
+Install the requirements with the same `python` command used to start the service. The health response at `http://localhost:8000/api/health` reports `pdfParserAvailable` and `ocrAvailable`.
 
 ### Step 2: Start Spring Boot Backend & UI
 ```powershell

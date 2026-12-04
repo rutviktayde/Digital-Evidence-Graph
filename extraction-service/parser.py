@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import unicodedata
+from functools import lru_cache
 from typing import Dict, Any, List
 
 try:
@@ -19,19 +20,62 @@ except ImportError:
 
 try:
     from PIL import Image
-    import pytesseract
-    # Auto-detect Tesseract on common Windows install paths if not on PATH
-    if not shutil.which("tesseract"):
-        for candidate in [
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-        ]:
-            if os.path.exists(candidate):
-                pytesseract.pytesseract.tesseract_cmd = candidate
-                break
     PIL_AVAILABLE = True
 except ImportError:
+    Image = None
     PIL_AVAILABLE = False
+
+try:
+    import pytesseract
+except ImportError:
+    pytesseract = None
+
+try:
+    import tessdata
+    import tesserocr
+except ImportError:
+    tessdata = None
+    tesserocr = None
+
+
+def _configure_tesseract() -> None:
+    """Honor an explicit executable path, then probe common Windows installs."""
+    if pytesseract is None:
+        return
+    candidates = [os.environ.get("TESSERACT_CMD"), shutil.which("tesseract")]
+    candidates.extend([
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+        r"C:\ProgramData\chocolatey\bin\tesseract.exe",
+    ])
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            pytesseract.pytesseract.tesseract_cmd = candidate
+            return
+
+
+_configure_tesseract()
+
+
+@lru_cache(maxsize=1)
+def ocr_engine_available() -> bool:
+    """Check for a working system Tesseract or the bundled Python OCR engine."""
+    if not PIL_AVAILABLE:
+        return False
+    if pytesseract is not None:
+        try:
+            pytesseract.get_tesseract_version()
+            return True
+        except Exception:
+            pass
+    if tesserocr is not None and tessdata is not None:
+        try:
+            _data_path, languages = tesserocr.get_languages(tessdata.data_path())
+            return "eng" in languages
+        except Exception:
+            pass
+    return False
 
 
 _LIGATURES = {
@@ -127,7 +171,20 @@ def _ocr_pdf_page(page) -> str:
         for img_obj in getattr(page, "images", []):
             try:
                 img = Image.open(io.BytesIO(img_obj.data))
-                t = pytesseract.image_to_string(img)
+                t = ""
+                if pytesseract is not None:
+                    try:
+                        t = pytesseract.image_to_string(img, config="--psm 3")
+                    except Exception:
+                        pass
+                if not (t and t.strip()) and tesserocr is not None and tessdata is not None:
+                    with tesserocr.PyTessBaseAPI(
+                        path=tessdata.data_path(),
+                        lang="eng",
+                        psm=tesserocr.PSM.AUTO,
+                    ) as api:
+                        api.SetImage(img)
+                        t = api.GetUTF8Text()
                 if t and t.strip():
                     texts.append(t.strip())
             except Exception:
@@ -135,6 +192,29 @@ def _ocr_pdf_page(page) -> str:
     except Exception:
         return ""
     return "\n".join(texts)
+
+
+def _has_full_page_image(page) -> bool:
+    """Recognize scanned pages even when a small text/header layer is present."""
+    try:
+        page_box = page.mediabox
+        page_width = float(page_box.width)
+        page_height = float(page_box.height)
+        page_ratio = page_width / page_height
+        for image_file in getattr(page, "images", []):
+            image = getattr(image_file, "image", None)
+            if image is None:
+                continue
+            width, height = image.size
+            if width < 1000 or height < 1000:
+                continue
+            image_ratio = width / height
+            if (width / page_width >= 2 and height / page_height >= 2
+                    and abs(image_ratio - page_ratio) / page_ratio <= 0.05):
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def extract_content(file_bytes: bytes, filename: str, mime: str = "") -> Dict[str, Any]:
@@ -176,17 +256,33 @@ def extract_content(file_bytes: bytes, filename: str, mime: str = "") -> Dict[st
         pages_data = []
         full_text = []
         ocr_pages = 0
+        ocr_unavailable_pages: List[int] = []
+        ocr_failed_pages: List[int] = []
         for idx, page in enumerate(reader.pages):
             try:
                 page_text = page.extract_text() or ""
             except Exception:
                 page_text = ""
 
-            if not page_text.strip():
+            # Scanned PDFs often contain a tiny searchable header/footer layer,
+            # so checking only for completely empty text misses the page image.
+            page_has_images = bool(getattr(page, "images", []))
+            looks_scanned = _has_full_page_image(page)
+            if page_has_images and (len(page_text.strip()) < 120 or (looks_scanned and len(page_text.strip()) < 1200)):
                 ocr_text = _ocr_pdf_page(page)
                 if ocr_text.strip():
-                    page_text = ocr_text
-                    ocr_pages += 1
+                    # Keep the searchable text layer when it contains more
+                    # useful content; otherwise use the page OCR output.
+                    if len(ocr_text.strip()) > len(page_text.strip()):
+                        page_text = ocr_text
+                    if len(page_text.strip()) >= 120:
+                        ocr_pages += 1
+                    else:
+                        ocr_failed_pages.append(idx + 1)
+                elif not ocr_engine_available():
+                    ocr_unavailable_pages.append(idx + 1)
+                else:
+                    ocr_failed_pages.append(idx + 1)
 
             cleaned_page = normalize_extracted_text(page_text)
             pages_data.append({
@@ -195,6 +291,24 @@ def extract_content(file_bytes: bytes, filename: str, mime: str = "") -> Dict[st
             })
             if cleaned_page:
                 full_text.append(cleaned_page)
+
+        if ocr_unavailable_pages:
+            page_list = ", ".join(str(n) for n in ocr_unavailable_pages[:10])
+            if len(ocr_unavailable_pages) > 10:
+                page_list += ", …"
+            raise RuntimeError(
+                f"PDF '{filename}' has image-based page(s) with too little searchable text "
+                f"(pages {page_list}), but OCR is unavailable. Install the extraction-service "
+                "requirements and Tesseract OCR, then set TESSERACT_CMD if it is not on PATH."
+            )
+        if ocr_failed_pages:
+            page_list = ", ".join(str(n) for n in ocr_failed_pages[:10])
+            if len(ocr_failed_pages) > 10:
+                page_list += ", …"
+            raise RuntimeError(
+                f"OCR could not recover readable text from image-based page(s) in PDF '{filename}' "
+                f"(pages {page_list}). The document was not sent for claim extraction."
+            )
 
         result["pages"] = pages_data
         result["raw_text"] = "\n\n".join(full_text)

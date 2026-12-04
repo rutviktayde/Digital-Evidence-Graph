@@ -6,7 +6,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from urllib.parse import urlparse
 
-from parser import extract_content
+from parser import extract_content, ocr_engine_available, PYPDF_AVAILABLE
 from chunker import create_chunks
 from ollama_client import extract_from_chunk_ollama, OLLAMA_MODEL, OLLAMA_URL
 from sqlite_mirror import init_sqlite_db
@@ -77,6 +77,8 @@ class ExtractionHandler(BaseHTTPRequestHandler):
                 "model": OLLAMA_MODEL,
                 "ollamaUrl": OLLAMA_URL,
                 "supportedFormats": ["PDF", "DOCX", "TXT", "CSV", "MD", "HTML", "IMAGE (OCR)"],
+                "pdfParserAvailable": PYPDF_AVAILABLE,
+                "ocrAvailable": ocr_engine_available(),
                 "endpoints": {
                     "health": "/api/health",
                     "extract": "POST /api/extract",

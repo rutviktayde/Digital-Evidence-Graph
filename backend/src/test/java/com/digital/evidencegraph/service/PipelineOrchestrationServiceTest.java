@@ -11,6 +11,7 @@ import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.mongodb.gridfs.GridFsResource;
 
 import java.io.ByteArrayInputStream;
@@ -431,6 +432,19 @@ class PipelineOrchestrationServiceTest {
         assertNotNull(trace);
         assertEquals("EMBEDDED_FALLBACK", trace.get("extractionMethod"));
         assertEquals(false, trace.get("parsed"));
+    }
+
+    @Test
+    void pdfExtractionFailureDoesNotCreateFilenamePlaceholder() {
+        mockExtractionResult = null;
+        PipelineOrchestrationService service = createServiceWithMockExtraction();
+        ReflectionTestUtils.setField(service, "extractionServiceUrl", "http://127.0.0.1:1");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.callExtractionService("scanned.pdf", new byte[]{0x25, 0x50, 0x44, 0x46}, "application/pdf"));
+
+        assertTrue(error.getMessage().contains("No filename placeholder was added to the graph"));
+        assertTrue(savedEntities.isEmpty());
     }
 
     @Test

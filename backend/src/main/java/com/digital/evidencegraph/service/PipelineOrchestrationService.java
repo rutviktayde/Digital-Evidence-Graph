@@ -873,8 +873,19 @@ public class PipelineOrchestrationService {
             return response;
         } catch (Exception ex) {
             log.warn("Extraction service call FAILED for file '{}'", filename, ex);
+            if (isPdfFile(filename, mime)) {
+                throw new IllegalStateException(
+                        "PDF extraction failed for '" + filename + "'. No filename placeholder was added to the graph. "
+                                + "Check the Python extraction service and OCR setup. Cause: " + ex.getMessage(),
+                        ex);
+            }
             return runEmbeddedFallback(filename, fileBytes);
         }
+    }
+
+    private boolean isPdfFile(String filename, String mime) {
+        return (filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".pdf"))
+                || (mime != null && mime.toLowerCase(Locale.ROOT).contains("pdf"));
     }
 
     public Chunk convertRawChunk(Map<String, Object> rc, String projectId, String documentId) {
